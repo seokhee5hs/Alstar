@@ -23,7 +23,8 @@ const previewRoute = /^\/matches\/([0-9a-f-]{36})$/
 const publicMatch = /^\/api\/v1\/matches\/([0-9a-f-]{36})(\/ballots(?:\/me)?)?$/
 const demoCommand = /^\/api\/v1\/demo\/matches\/([0-9a-f-]{36})\/(open-voting|finalize)$/
 const studioPerformance = /^\/api\/v1\/studio\/performances\/([0-9a-fA-F-]{36})$/
-const studioAction = /^\/api\/v1\/studio\/performances\/([0-9a-fA-F-]{36})\/(enter|withdraw|remove|practice)$/
+const studioAction = /^\/api\/v1\/studio\/performances\/([0-9a-fA-F-]{36})\/(enter|open|join|withdraw|remove|practice)$/
+const studioJoin = z.strictObject({ hostId: z.uuid() })
 const studioMedia = /^\/api\/v1\/studio\/performances\/([0-9a-fA-F-]{36})\/(image|audio)$/
 const studioContest = /^\/api\/v1\/studio\/contests\/([0-9a-f-]{36})$/
 const adminMatch = /^\/api\/v1\/admin\/matches\/([0-9a-f-]{36})\/commands$/
@@ -199,6 +200,9 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
         }
       }
       if (studio) {
+        if (method === 'GET' && path === '/api/v1/studio/open-stages') {
+          return respond(response, 200, studio.openStages(accounts.requireAccount(request)))
+        }
         if (path === '/api/v1/studio/performances') {
           if (method === 'GET') return respond(response, 200, studio.list(accounts.requireAccount(request)))
           if (method === 'POST') {
@@ -217,6 +221,11 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
           const id = action[1]
           switch (action[2]) {
             case 'enter': return respond(response, 200, studio.enter(id, competitionAccount()))
+            case 'open': return respond(response, 200, studio.enter(id, competitionAccount(), 'open'))
+            case 'join': {
+              const actor = competitionAccount()
+              return respond(response, 200, studio.enter(id, actor, await readJson(request, studioJoin)))
+            }
             case 'withdraw': return respond(response, 200, studio.withdraw(id, accounts.requireAccount(request)))
             case 'remove': return respond(response, 200, studio.remove(id, accounts.requireAccount(request)))
             case 'practice':

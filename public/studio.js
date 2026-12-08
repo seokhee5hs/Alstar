@@ -33,6 +33,7 @@ const errorText = {
   STUDIO_WORKER_BUSY: '다른 공연을 분석 중입니다. 잠시 뒤 다시 시도해 주세요.',
   STUDIO_UPLOAD_LIMIT: '이 스튜디오에서 등록할 수 있는 공연은 최대 10개입니다.',
   STUDIO_ALREADY_WAITING: '다른 공연이 대기 중입니다. 그 공연의 대기 신청을 취소한 뒤 다시 신청해 주세요.',
+  STUDIO_STAGE_CLOSED: '이미 닫혔거나 편성된 무대입니다. 다른 무대를 선택해 주세요.',
   STUDIO_CONTEST_NOT_FOUND: '경연을 찾을 수 없습니다.',
   BALLOT_ALREADY_CAST: '이미 이 경연에 투표했습니다.',
   VOTING_NOT_OPEN: '투표 가능 시간이 아닙니다.',
@@ -337,11 +338,11 @@ async function showStudio(practiceEnabled) {
   }
 
   function enter(performance, control) {
-    return runPerformanceAction(performance, control, '출전 신청 중…', async () => {
-      const entry = await request(`${root}/performances/${performance.id}/enter`, { method: 'POST' })
+    return runPerformanceAction(performance, control, '무대 여는 중…', async () => {
+      const entry = await request(`${root}/performances/${performance.id}/open`, { method: 'POST' })
       applyPerformanceChange(performance.id, entry)
       performanceStatus.textContent = entry.matchId ? '경기가 편성됐습니다. 경연 보기에서 확인하세요.'
-        : '출전 신청을 접수했습니다. 다른 창작자가 신청하면 자동으로 편성됩니다.'
+        : `${performance.stage?.title ?? '기본 무대'}를 열었습니다. 다른 아티스트가 대기실에서 참가하면 경기가 시작됩니다.`
       await Promise.all([loadPerformances(), loadContests()])
     })
   }
@@ -400,7 +401,7 @@ async function showStudio(practiceEnabled) {
     performanceList.replaceChildren(...performances.map(performance => {
       const result = { WIN: '승리', LOSS: '패배', TIE: '무승부' }[performance.outcome]
       const status = result ? `${result} · ${performance.scoreBps / 100}점`
-        : { READY: '출전 가능', WAITING: '신청 완료 · 상대 대기 중', MATCHED: '경기 편성 완료' }[performance.status]
+        : { READY: '출전 가능', WAITING: '무대 열림 · 상대 대기 중', MATCHED: '경기 편성 완료' }[performance.status]
       const { item, actions } = row(performance.title, `${performance.artist} · ${Math.round(performance.durationMs / 1000)}초 · ${status}`)
       const thumb = node('img', undefined, 'creator-thumbnail')
       thumb.src = mediaUrl(performance.id, 'image')
@@ -416,7 +417,7 @@ async function showStudio(practiceEnabled) {
       else if (performance.status === 'WAITING') {
         actions.append(button('대기 신청 취소', event => void withdraw(performance, event.currentTarget)))
       } else if (performance.status === 'READY') {
-        if (!verificationRequired || account.emailVerified) actions.append(button('출전 신청', event => void enter(performance, event.currentTarget), 'primary'))
+        if (!verificationRequired || account.emailVerified) actions.append(button('내 무대 열기', event => void enter(performance, event.currentTarget), 'primary'))
         else actions.append(link('이메일 인증 후 출전', accountHref('/studio')))
       }
       if (performance.practiceId) actions.append(link('내 가상 경연 보기', arenaUrl(performance.practiceId)))
@@ -522,6 +523,81 @@ async function showStudio(practiceEnabled) {
   }, 7000)
 }
 
+async function showStageLobby(showcaseId) {
+  document.title = '경연 대기실 · ALTER STAGE'
+  document.querySelector('#stage-lobby-page').hidden = false
+  const list = document.querySelector('#open-stage-list')
+  const status = document.querySelector('#stage-lobby-status')
+  const refreshButton = document.querySelector('#reload-stages')
+  const picker = document.querySelector('#guest-picker')
+  const select = document.querySelector('#guest-performance')
+  const back = '/stage-lobby'
+  if (showcaseId) document.querySelector('#stage-lobby-page .studio-heading').append(link('공유 무대 시연 보기', arenaUrl(showcaseId)))
+  if (!account) {
+    refreshButton.hidden = true
+    list.append(node('p', '로그인하면 다른 아티스트가 열어 둔 무대에 참가할 수 있습니다.', 'muted'), link('로그인', accountHref(back)))
+    return
+  }
+
+  let joining = false
+  let refreshing = false
+  const canEnter = !verificationRequired || account.emailVerified
+  if (!canEnter) status.append(link('이메일 인증 후 참가', accountHref(back)))
+
+  async function join(hostId, control) {
+    if (joining) return
+    if (!select.value) {
+      status.textContent = '가져갈 내 공연을 먼저 선택하세요.'
+      select.focus()
+      return
+    }
+    joining = true
+    control.disabled = true
+    status.textContent = '경기 편성 중…'
+    try {
+      const result = await request(`${root}/performances/${select.value}/join`, { method: 'POST', body: { hostId } })
+      location.assign(arenaUrl(result.matchId))
+    } catch (error) {
+      status.textContent = error.message
+      joining = false
+      control.disabled = false
+      await refresh()
+    }
+  }
+
+  async function refresh() {
+    if (refreshing || joining) return
+    refreshing = true
+    refreshButton.disabled = true
+    try {
+      const [rooms, performances] = await Promise.all([request(`${root}/open-stages`), request(`${root}/performances`)])
+      const pending = performances.some(performance => performance.status === 'WAITING')
+      const ready = performances.filter(performance => performance.status === 'READY')
+      const selected = select.value
+      select.replaceChildren(new Option('공연 선택', ''), ...ready.map(performance => new Option(`${performance.artist} · ${performance.title}`, performance.id)))
+      select.value = ready.some(performance => performance.id === selected) ? selected : ready.length === 1 ? ready[0].id : ''
+      picker.hidden = !canEnter || pending || !ready.length || !rooms.length
+      if (!rooms.length) list.replaceChildren(node('p', '다른 아티스트가 연 무대가 아직 없습니다.', 'muted'))
+      else list.replaceChildren(...rooms.map(room => {
+        const { item, actions } = row(room.stage?.title ?? '기본 무대', `${room.artist} · ${room.title}`)
+        if (canEnter && !pending && ready.length) actions.append(button('이 무대에 참가', event => void join(room.id, event.currentTarget), 'primary'))
+        return item
+      }))
+      if (canEnter && rooms.length && (pending || !ready.length)) {
+        list.append(link(pending ? '내 공연에서 대기 신청 관리' : '참가할 내 공연 만들기', '/studio#my-performances'))
+      }
+    } catch (error) {
+      status.textContent = error.message
+    } finally {
+      refreshing = false
+      refreshButton.disabled = false
+    }
+  }
+
+  refreshButton.addEventListener('click', refresh)
+  await refresh()
+}
+
 async function showArena() {
   const arena = document.querySelector('#arena-page')
   const title = document.querySelector('#room-title')
@@ -581,6 +657,8 @@ async function showArena() {
       document.querySelector('#room-score-rule').textContent = 'AI 심사 100%'
     } else if (payload.simulation) document.querySelector('#room-type').textContent = '가상 경연 시연 · 가상 창작자와 시연 투표'
     title.textContent = payload.performances.map(performance => performance.artist).join(' vs ')
+    const stageTitle = payload.stage?.title ?? '기본 무대'
+    document.querySelector('#room-stage').textContent = `${stageTitle} · ${payload.hostArtist}의 무대`
     cards.replaceChildren(...payload.performances.map((performance, index) => {
       const article = node('article', undefined, 'creator-preview')
       const stage = node('div', undefined, 'stage-preview-space')
@@ -588,8 +666,7 @@ async function showArena() {
       portrait.alt = `${performance.artist}의 2D 아바타`
       stage.append(portrait)
       const copy = node('div', undefined, 'stage-preview-copy')
-      copy.append(node('strong', performance.title),
-        node('span', performance.stage ? `${performance.artist} · ${performance.stage.title}` : performance.artist))
+      copy.append(node('strong', performance.title), node('span', performance.artist))
       const audio = node('audio')
       audio.controls = true
       audio.preload = 'metadata'
@@ -604,11 +681,10 @@ async function showArena() {
           for (const track of tracks) if (track.audio !== audio) track.audio.pause()
           if (queueIndex !== null && queueIndex !== index) stopQueue()
           const prefix = queueIndex === index ? `${index + 1}/${tracks.length} · ` : ''
-          const place = performance.stage ? ` · ${performance.stage.title}` : ''
-          playbackStatus.textContent = `${prefix}${performance.artist} 공연 재생 중${place}`
+          playbackStatus.textContent = `${prefix}${performance.artist} 공연 재생 중 · ${stageTitle}`
         },
       })
-      player.setStage(performance.stage)
+      player.setStage(payload.stage)
       player.setMotion(performance.motion)
       player.setPortrait(mediaUrl(performance.id, 'image'))
       audio.addEventListener('ended', () => {
@@ -721,6 +797,7 @@ try {
   accountLink.href = accountHref(location.pathname + location.hash)
   if (!config.enabled) throw new Error('이 환경에서는 아직 스튜디오 연동을 사용할 수 없습니다.')
   if (roomId) await showArena()
+  else if (location.pathname === '/stage-lobby') await showStageLobby(config.showcaseId)
   else {
     if (config.showcaseId) document.querySelector('#studio-showcase').replaceChildren(
       link('가상 경연 시연 보기', arenaUrl(config.showcaseId), 'button outline'),

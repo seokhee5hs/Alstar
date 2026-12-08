@@ -7,6 +7,7 @@ const assets = new Map<string, [name: string, type: string]>([
   ['/assets/account.js', ['account.js', 'text/javascript; charset=utf-8']],
   ['/assets/identity.js', ['identity.js', 'text/javascript; charset=utf-8']],
   ['/studio', ['studio.html', 'text/html; charset=utf-8']],
+  ['/stage-lobby', ['studio.html', 'text/html; charset=utf-8']],
   ['/assets/performance-player.js', ['performance-player.js', 'text/javascript; charset=utf-8']],
   ['/assets/performance-player.js', ['performance-player.js', 'text/javascript; charset=utf-8']],
   ['/assets/stages.js', ['stages.js', 'text/javascript; charset=utf-8']],

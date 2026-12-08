@@ -12,7 +12,7 @@
 <header class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="/" aria-label="ALTER STAGE 홈"><span class="brand-mark" aria-hidden="true">◈</span> ALTER<span>STAGE</span></a>
-    <div class="account-actions"><a class="button small outline" href="/studio#contests">사용자 경연</a><a class="button small outline" href="/account" id="studio-account">로그인</a></div>
+    <div class="account-actions"><a class="button small outline" href="/stage-lobby">경연 대기실</a><a class="button small outline" href="/account" id="studio-account">로그인</a></div>
   </div>
 </header>
 <main class="shell studio-shell">
@@ -213,10 +213,28 @@
     </section>
   </div>
 
+  <div id="stage-lobby-page" hidden>
+    <header class="studio-heading">
+      <h1>경연 대기실</h1>
+      <p class="muted">무대를 연 아티스트의 배경과 조명에서 두 공연이 열립니다.</p>
+      <a class="button outline" href="/studio#my-performances">내 공연에서 무대 열기</a>
+    </header>
+    <section class="panel creator-panel studio-list-panel" aria-labelledby="open-stages-title">
+      <div class="section-head"><h2 id="open-stages-title">참가할 수 있는 무대</h2><button type="button" class="text-button" id="reload-stages">새로고침</button></div>
+      <div class="stack-form" id="guest-picker" hidden>
+        <label for="guest-performance">가져갈 내 공연</label>
+        <select id="guest-performance"></select>
+      </div>
+      <p id="stage-lobby-status" role="status" class="status-line"></p>
+      <div id="open-stage-list"></div>
+    </section>
+  </div>
+
   <div id="arena-page" hidden>
     <header class="studio-heading">
       <p class="muted" id="room-type">사용자 경연</p>
       <h1 id="room-title">경연 무대</h1>
+      <p id="room-stage" class="muted"></p>
       <p id="room-status" role="status" class="muted"></p>
     </header>
     <div class="arena-playback-bar">

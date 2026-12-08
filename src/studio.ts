@@ -176,7 +176,7 @@ function summary(row: PerformanceRow) {
   }
 }
 
-function matchEntry(row: PerformanceRow) {
+function matchEntry(row: PerformanceRow, sceneVersion: string) {
   const snapshot = creativeSnapshot(row)
   const avatar = snapshot?.avatar
   return {
@@ -187,7 +187,7 @@ function matchEntry(row: PerformanceRow) {
     avatarVersion: avatar ? `studio-${avatar.id}-${avatar.hair}-${avatar.outfit}` : `studio-${row.id}-photo`,
     songVersion: `studio-${row.audio_sha}`,
     choreographyVersion: snapshot?.motion ? `studio-motion-${snapshot.motion.id}` : 'studio-photo-motion-v1',
-    sceneVersion: snapshot?.stage ? `stage-v1-${snapshot.stage.id}-${snapshot.stage.lighting}` : 'studio-2d-v1',
+    sceneVersion,
   }
 }
 
@@ -220,7 +220,9 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
   }
 
   function pair(first: PerformanceRow, second: PerformanceRow, now: number, practice = false) {
-    const entries = [matchEntry(first), matchEntry(second)] as const
+    const stage = creativeSnapshot(first)?.stage
+    const scene = stage ? `stage-v1-${stage.id}-${stage.lighting}` : 'studio-2d-v1'
+    const entries = [matchEntry(first, scene), matchEntry(second, scene)] as const
     const a = analysis.parse(JSON.parse(first.analysis_json))
     const b = analysis.parse(JSON.parse(second.analysis_json))
     if (a.modelSha256 !== b.modelSha256 || a.audioSha256 !== first.audio_sha || b.audioSha256 !== second.audio_sha) {
@@ -314,7 +316,12 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
       simulation: Boolean(practice) || isShowcase(id),
       practice: Boolean(practice),
       viewerIsParticipant: viewer ? rows.some(row => row.owner_id === viewer.userId) : false,
-      performances: rows.map(row => ({ ...summary(row), slot: row.slot })),
+      hostArtist: rows[0]?.artist_name,
+      stage: rows[0] ? creativeSnapshot(rows[0])?.stage ?? null : null,
+      performances: rows.map(row => {
+        const { stage: _storedStage, ...performance } = summary(row)
+        return { ...performance, slot: row.slot }
+      }),
     }
   }
 
@@ -374,6 +381,14 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
         WHERE NOT EXISTS (SELECT 1 FROM studio_practice_matches p WHERE p.match_id = m.match_id)
         ORDER BY m.vote_opens_at DESC LIMIT 30`).all()
       return ids.map(row => contest(row.match_id as string))
+    },
+
+    openStages(actor: Actor) {
+      const rows = db.prepare(`
+        SELECT ${columns} FROM studio_entries e JOIN studio_performances p ON p.id = e.performance_id
+        WHERE e.match_id IS NULL AND e.owner_id <> ? ORDER BY e.entered_at, p.id LIMIT 30
+      `).all(actor.userId) as PerformanceRow[]
+      return rows.map(row => ({ id: row.id, artist: row.artist_name, title: row.title, stage: creativeSnapshot(row)?.stage ?? null }))
     },
 
     async upload(actor: Actor, request: IncomingMessage) {
@@ -466,18 +481,27 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
       })
     },
 
-    enter(id: string, actor: Actor) {
+    enter(id: string, actor: Actor, mode: 'auto' | 'open' | { hostId: string } = 'auto') {
       return writeTransaction(db, () => {
         const row = own(id, actor)
         if (removed(id)) throw new DomainError(409, 'STUDIO_PERFORMANCE_REMOVED')
-        if (row.entered_at !== null) return summary(row)
+        if (row.entered_at !== null) {
+          if (typeof mode !== 'object') return summary(row)
+          const host = find(mode.hostId)
+          const sameMatch = row.match_id && row.slot === 2 && host?.slot === 1 && host.match_id === row.match_id
+          if (sameMatch) return summary(row)
+          throw new DomainError(409, row.match_id ? 'STUDIO_ALREADY_MATCHED' : 'STUDIO_ALREADY_WAITING')
+        }
         const pending = db.prepare('SELECT 1 FROM studio_entries WHERE owner_id = ? AND match_id IS NULL')
           .get(actor.userId)
         if (pending) throw new DomainError(409, 'STUDIO_ALREADY_WAITING')
-        const candidate = db.prepare(`
+        const candidate = typeof mode === 'object' ? find(mode.hostId) : mode === 'open' ? undefined : db.prepare(`
           SELECT ${columns} FROM studio_entries e JOIN studio_performances p ON p.id = e.performance_id
           WHERE e.match_id IS NULL AND e.owner_id <> ? ORDER BY e.entered_at, p.id LIMIT 1
         `).get(actor.userId) as PerformanceRow | undefined
+        if (typeof mode === 'object' && (!candidate || candidate.owner_id === actor.userId || candidate.entered_at === null || candidate.match_id)) {
+          throw new DomainError(409, 'STUDIO_STAGE_CLOSED')
+        }
         const now = clock()
         db.prepare('INSERT INTO studio_entries (performance_id, owner_id, entered_at) VALUES (?, ?, ?)')
           .run(id, actor.userId, now)

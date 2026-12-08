@@ -55,6 +55,7 @@ function memberPanel(account) {
   const nextLink = select('account-continue')
   nextLink.href = next
   nextLink.textContent = next.startsWith('/arena/') ? '경연으로 돌아가기'
+    : next === '/stage-lobby' ? '경연 대기실로 이동'
     : next === '/#watch' ? '무대로 돌아가기' : '스튜디오로 이동'
 }
 

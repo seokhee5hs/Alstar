@@ -33,7 +33,7 @@ export function accountRedirect() {
     if (!input?.startsWith('/') || input.startsWith('//')) return '/studio'
     const url = new URL(input, location.origin)
     if (url.origin === location.origin &&
-      (url.pathname === '/' || url.pathname === '/studio' || /^\/arena\/[0-9a-f-]{36}$/.test(url.pathname))) {
+      (url.pathname === '/' || url.pathname === '/studio' || url.pathname === '/stage-lobby' || /^\/arena\/[0-9a-f-]{36}$/.test(url.pathname))) {
       return url.pathname + url.hash
     }
   } catch {}
