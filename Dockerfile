@@ -11,12 +11,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     bzip2 ca-certificates curl ffmpeg python3-venv \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY scripts/setup-studio.sh scripts/prepare-performance.py ./scripts/
-RUN bash scripts/setup-studio.sh && mkdir runtime && chown node:node runtime
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/dist ./dist
-COPY package.json ./
-COPY public ./public
+COPY --chown=node:node scripts/setup-studio.sh scripts/prepare-performance.py ./scripts/
+RUN bash scripts/setup-studio.sh \
+    && chmod 0644 data/studio-model/model-tiny.h5 \
+    && install -d -o node -g node -m 0700 runtime
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/dist ./dist
+COPY --chown=node:node package.json ./
+COPY --chown=node:node public ./public
 
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 ENABLE_STUDIO=1 \
     AUTH_SECURE_COOKIE=1 AUTH_REQUIRE_VERIFIED_EMAIL=1 \
