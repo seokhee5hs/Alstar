@@ -1,5 +1,6 @@
 import { animatePortrait } from './creative.js'
 import { stageBackdrop } from './stages.js'
+import { cameraAt, planCamera } from './camera-director.js'
 
 const modelPath = '/assets/segmentation/'
 const cutoutCache = new Map()
@@ -74,19 +75,42 @@ function avatarCutout(source) {
 }
 
 export function createPerformancePlayer({ stage, portrait, audio, modelStatus, onPlayback }) {
+  const camera = document.createElement('div')
+  camera.className = 'performance-camera-frame'
+  portrait.before(camera)
+  camera.append(portrait)
+  const shotLabel = document.createElement('span')
+  shotLabel.className = 'performance-camera-label'
+  stage.append(shotLabel)
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   let revision = 0
   let source
   let motion
   let animation
   let frame
+  let cameraOptions = { seed: 'studio-preview' }
+  let shots = []
 
   function updateFrame() {
-    if (animation) animation.currentTime = audio.currentTime * 1000
+    const positionMs = audio.currentTime * 1000
+    if (animation) animation.currentTime = positionMs
+    const shot = cameraAt(shots, positionMs, cameraOptions, reducedMotion.matches)
+    if (stage.dataset.cameraAngle !== shot.angle) {
+      stage.dataset.cameraAngle = shot.angle
+      shotLabel.textContent = `자동 카메라 · ${shot.label}`
+    }
+    camera.style.transformOrigin = `50% ${shot.height}%`
+    camera.style.transform = `translateX(${shot.pan}%) scale(${shot.zoom})`
+  }
+
+  function updateCameraPlan() {
+    shots = planCamera(cameraOptions.seed, cameraOptions.durationMs ?? audio.duration * 1000)
+    updateFrame()
   }
 
   function tick() {
     updateFrame()
-    if (!audio.paused && !audio.ended && animation) frame = requestAnimationFrame(tick)
+    if (!audio.paused && !audio.ended) frame = requestAnimationFrame(tick)
   }
 
   function updateMotion() {
@@ -110,8 +134,12 @@ export function createPerformancePlayer({ stage, portrait, audio, modelStatus, o
   audio.addEventListener('play', playback)
   audio.addEventListener('pause', playback)
   audio.addEventListener('ended', playback)
+  audio.addEventListener('loadedmetadata', updateCameraPlan)
+  audio.addEventListener('emptied', updateCameraPlan)
+  audio.addEventListener('seeking', updateFrame)
   audio.addEventListener('seeked', updateFrame)
   audio.addEventListener('timeupdate', updateFrame)
+  updateFrame()
 
   return {
     setStage(value) {
@@ -121,6 +149,11 @@ export function createPerformancePlayer({ stage, portrait, audio, modelStatus, o
     setMotion(value) {
       motion = value
       updateMotion()
+    },
+
+    setCamera(options) {
+      cameraOptions = options
+      updateCameraPlan()
     },
 
     setPortrait(value) {

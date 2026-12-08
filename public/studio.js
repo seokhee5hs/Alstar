@@ -175,7 +175,7 @@ async function showStudio(practiceEnabled) {
   let listRevision = 0
   let uploading = false
 
-  function setPreview(photo, recording, title, artist, motion, backdrop) {
+  function setPreview(photo, recording, title, artist, motion, backdrop, camera) {
     if (loadedPhoto !== photo) {
       if (previewImageUrl) URL.revokeObjectURL(previewImageUrl)
       previewImageUrl = photo ? URL.createObjectURL(photo) : undefined
@@ -195,6 +195,7 @@ async function showStudio(practiceEnabled) {
     play.disabled = !photo || !recording
     draftPlayer.setStage(backdrop)
     draftPlayer.setMotion(motion)
+    draftPlayer.setCamera({ seed: 'studio-preview', motion: motion?.style, bpm: motion?.bpm, ...camera })
     ready.textContent = play.disabled ? '아바타와 음원을 연결해 주세요.'
       : [backdrop?.title ?? '기본 무대', '아바타', '음원', motion ? '안무' : null].filter(Boolean).join(' · ')
     previewTitle.textContent = title.trim() || '공연 제목'
@@ -207,6 +208,7 @@ async function showStudio(practiceEnabled) {
       applied.avatar?.blob ?? form.elements.image.files[0],
       audioSource === 'generated' ? applied.song?.blob : form.elements.audio.files[0],
       form.elements.title.value, form.elements.artist.value, applied.motion?.asset, applied.stage?.asset,
+      { genre: applied.song?.asset.genre, bpm: applied.song?.asset.bpm ?? applied.motion?.asset.bpm, outfit: applied.avatar?.asset.outfit },
     )
   }
 
@@ -303,7 +305,10 @@ async function showStudio(practiceEnabled) {
         request(mediaUrl(performance.id, 'audio'), { media: true }),
       ])
       if (revision === previewRevision) {
-        setPreview(photo, recording, performance.title, performance.artist, performance.motion, performance.stage)
+        setPreview(photo, recording, performance.title, performance.artist, performance.motion, performance.stage, {
+          seed: performance.id, durationMs: performance.durationMs, genre: performance.musicGenre,
+          bpm: performance.musicBpm ?? performance.motion?.bpm, outfit: performance.avatar?.outfit,
+        })
         savedPreviewId = performance.id
       }
     } catch (error) {
@@ -696,6 +701,7 @@ async function showArena() {
 
   function stopQueue(label = '') {
     queueIndex = null
+    cards.classList.remove('is-broadcasting')
     playAll.textContent = '두 공연 연속 재생'
     if (label) playbackStatus.textContent = label
   }
@@ -707,12 +713,14 @@ async function showArena() {
       return
     }
     queueIndex = index
+    for (const item of tracks) item.article.classList.toggle('broadcast-current', item === track)
+    cards.classList.add('is-broadcasting')
     playAll.textContent = '연속 재생 중단'
     track.audio.currentTime = 0
     try {
       await track.audio.play()
     } catch {
-      stopQueue(`${track.artist}의 재생 버튼을 눌러 이어서 감상하세요.`)
+      if (queueIndex === index) stopQueue(`${track.artist}의 재생 버튼을 눌러 이어서 감상하세요.`)
     }
   }
 
@@ -767,12 +775,16 @@ async function showArena() {
       })
       player.setStage(payload.stage)
       player.setMotion(performance.motion)
+      player.setCamera({
+        seed: payload.match.id, durationMs: performance.durationMs, genre: performance.musicGenre,
+        bpm: performance.musicBpm ?? performance.motion?.bpm, motion: performance.motion?.style, outfit: performance.avatar?.outfit,
+      })
       player.setPortrait(mediaUrl(performance.id, 'image'))
       audio.addEventListener('ended', () => {
         if (queueIndex === index) void startTrack(index + 1)
         else playbackStatus.textContent = `${performance.artist} 공연이 끝났습니다.`
       })
-      tracks.push({ audio, artist: performance.artist })
+      tracks.push({ article, audio, artist: performance.artist })
       article.append(stage, copy, audio, label)
       return article
     }))

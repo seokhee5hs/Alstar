@@ -79,6 +79,27 @@ def points(ratio):
     return int(math.floor(np.clip(ratio, 0, 1) * 10_000 + .5))
 
 
+def estimate_tempo(raw):
+    frame_rate = 100
+    frame_size = SAMPLE_RATE // frame_rate
+    frames = raw[:len(raw) // frame_size * frame_size].reshape(-1, frame_size)
+    envelope = np.log1p(50 * np.sqrt(np.mean(frames * frames, axis=1)))
+    onset = np.maximum(np.diff(envelope), 0)
+    if np.count_nonzero(onset > .08) < 4:
+        return None
+    onset -= onset.mean()
+    lags = range(40, 84)
+    correlations = []
+    for lag in lags:
+        first, second = onset[:-lag], onset[lag:]
+        norm = np.linalg.norm(first) * np.linalg.norm(second)
+        correlations.append(float(first @ second / norm) if norm else 0)
+    best = int(np.argmax(correlations))
+    if correlations[best] < .4:
+        return None
+    return round(60 * frame_rate / lags[best])
+
+
 def analyze(model, raw):
     frames = sliding_window_view(np.pad(raw, (512, 512)), 1024)[::HOP][:-1]
     centered = frames - frames.mean(axis=1, keepdims=True)
@@ -119,6 +140,7 @@ def main(directory):
     criteria = analyze(model, raw)
     print(json.dumps({
         "durationMs": duration_ms,
+        "estimatedBpm": estimate_tempo(raw),
         "modelSha256": WEIGHTS_SHA256,
         "audioSha256": digest(directory / "recording.mp3"),
         "criteria": criteria,

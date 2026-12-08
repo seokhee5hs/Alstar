@@ -27,7 +27,7 @@ export async function createPhotoStage(container) {
 
   function paint() {
     if (!viewportWidth || !viewportHeight) return
-    const { cue, time, live, mouth } = last
+    const { cue, time, live, mouth, framing } = last
     const portrait = portraits[cue.scene]
     const beat = Math.max(0, time - (cue.at ?? 0) / 1000) * Math.PI * 2 * (cue.bpm ?? 80) / 60
     const moving = live && !reducedMotion.matches
@@ -43,6 +43,13 @@ export async function createPhotoStage(container) {
     context.setTransform(ratio, 0, 0, ratio, 0, 0)
     context.clearRect(0, 0, viewportWidth, viewportHeight)
     context.save()
+    if (framing) {
+      const anchorX = viewportWidth / 2
+      const anchorY = viewportHeight * framing.height / 100
+      context.translate(anchorX + viewportWidth * framing.pan / 100, anchorY)
+      context.scale(framing.zoom, framing.zoom)
+      context.translate(-anchorX, -anchorY)
+    }
     context.translate(viewportWidth / 2, viewportHeight / 2)
     context.rotate(sway * .013)
     context.translate(-viewportWidth / 2, -viewportHeight / 2)
@@ -87,8 +94,8 @@ export async function createPhotoStage(container) {
   })
   observer.observe(container)
   return {
-    draw(cue, time, live, mouth) {
-      last = { cue, time, live, mouth }
+    draw(cue, time, live, mouth, framing) {
+      last = { cue, time, live, mouth, framing }
       paint()
     },
     destroy() {

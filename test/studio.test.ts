@@ -350,6 +350,8 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const playback = await call(`${uploads}/${bId}/audio`)
   assert.equal(playback.headers.get('content-type'), 'audio/mpeg')
   assert.equal(current.performances[1].avatar.outfit, 'cobalt')
+  assert.equal(current.performances[1].musicGenre, 'Synth pop')
+  assert.equal(current.performances[1].musicBpm, 116)
   assert.equal(current.performances[1].motion.style, 'pulse')
   assert.equal(current.hostArtist, 'Artist One')
   assert.deepEqual(current.stage, openStages[0].stage)

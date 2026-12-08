@@ -38,6 +38,7 @@ const metadata = z.strictObject({
 })
 const analysis = assessment.omit({ performanceVersion: true }).extend({
   durationMs: z.number().int().min(5000).max(60_000),
+  estimatedBpm: z.number().int().min(72).max(150).nullish(),
   modelSha256: digest,
   audioSha256: digest,
   scoreBps: z.number().int().min(0).max(10_000),
@@ -179,6 +180,8 @@ function summary(row: PerformanceRow) {
     id: row.id, artist: row.artist_name, title: row.title, durationMs: row.duration_ms,
     avatar: snapshot?.avatar,
     trackProvider: snapshot?.song?.provider,
+    musicGenre: snapshot?.song?.genre,
+    musicBpm: snapshot?.song?.bpm ?? (JSON.parse(row.analysis_json) as Analysis).estimatedBpm ?? undefined,
     stage: snapshot?.stage,
     motion: motion ? { style: motion.style, bpm: motion.bpm, periodMs: motion.periodMs, keyframes: motion.keyframes } : undefined,
     matchId: row.match_id, status: row.match_id ? 'MATCHED' : row.entered_at === null ? 'READY' : 'WAITING',
