@@ -15,6 +15,7 @@ COPY --chown=node:node scripts/setup-studio.sh scripts/prepare-performance.py ./
 RUN bash scripts/setup-studio.sh \
     && chmod 0644 data/studio-model/model-tiny.h5 \
     && install -d -o node -g node -m 0700 runtime
+COPY --chown=node:node scripts/judge_show.py ./scripts/
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node package.json ./
