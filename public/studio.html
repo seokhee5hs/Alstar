@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#100d18">
+  <title>아티스트 스튜디오 · ALTER STAGE</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/studio.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/" aria-label="ALTER STAGE 홈"><span class="brand-mark" aria-hidden="true">◈</span> ALTER<span>STAGE</span></a>
+    <div class="account-actions"><a class="button small outline" href="/studio#contests">사용자 경연</a><a class="button small outline" href="/account" id="studio-account">로그인</a></div>
+  </div>
+</header>
+<main class="shell studio-shell">
+  <div id="studio-page" hidden>
+    <header class="studio-heading">
+      <h1>아티스트 스튜디오</h1>
+      <p class="muted">아바타 이미지와 음원을 묶어 공연을 만들고, 두 아티스트의 경연에 출전하세요.</p>
+    </header>
+    <div id="studio-account-notice" class="studio-account-notice" hidden></div>
+    <section id="creative-workbench" class="panel creator-panel creative-workbench" aria-labelledby="creative-title" hidden>
+      <div class="section-head"><h2 id="creative-title">AI 창작 도구</h2><span id="creative-balance" class="muted" aria-live="polite"></span></div>
+      <div class="creative-tabs" aria-label="창작 도구 선택">
+        <button class="button outline" data-creative-tab="avatars" type="button" aria-pressed="true">아바타 생성</button>
+        <button class="button outline" data-creative-tab="music" type="button" aria-pressed="false">음원 생성</button>
+        <button class="button outline" data-creative-tab="motion" type="button" aria-pressed="false">안무 추천</button>
+        <button class="button outline" data-creative-tab="stage" type="button" aria-pressed="false">무대 꾸미기</button>
+      </div>
+      <section class="creative-panel" id="creative-avatars" aria-label="아바타 생성">
+        <p class="muted">프롬프트로 실사 스타일 2D 아바타 시안 3개를 받습니다. 모의 생성 1회에 기본 토큰 1개가 사용됩니다.</p>
+        <form id="avatar-generate" class="stack-form">
+          <label for="avatar-prompt">아바타 프롬프트</label>
+          <textarea id="avatar-prompt" name="prompt" minlength="3" maxlength="400" placeholder="예: 차분한 신스팝 가수, 웨이브 헤어와 코발트 의상" required></textarea>
+          <button class="button primary" type="submit">시안 3개 생성</button>
+        </form>
+        <form id="avatar-pick" class="stack-form" hidden>
+          <fieldset class="creative-fieldset"><legend>저장할 시안 선택</legend><div id="avatar-candidates" class="avatar-candidates"></div></fieldset>
+          <label for="avatar-name">아바타 이름</label>
+          <input id="avatar-name" name="name" maxlength="48" required placeholder="예: Luna">
+          <button class="button primary" type="submit">선택한 아바타 저장</button>
+        </form>
+        <div class="creative-separator"></div>
+        <h3>내 아바타 보관함</h3>
+        <p id="avatar-empty" class="muted">저장한 아바타가 여기에 표시됩니다.</p>
+        <form id="avatar-style" class="stack-form" hidden>
+          <div class="avatar-style-layout">
+            <img id="avatar-style-preview" alt="선택한 아바타 스타일">
+            <div class="creative-options">
+              <label for="saved-avatar">저장한 아바타</label><select id="saved-avatar" name="id"></select>
+              <label for="avatar-hair">헤어스타일</label><select id="avatar-hair" name="hair">
+                <option value="straight">스트레이트</option><option value="swept">올림·올백</option><option value="wave">웨이브</option>
+              </select>
+              <label for="avatar-outfit">의상 스타일</label><select id="avatar-outfit" name="outfit">
+                <option value="noir">누아르 재킷</option><option value="rose">로즈 재킷</option><option value="cobalt">코발트 재킷</option>
+              </select>
+              <p class="muted">저장한 얼굴은 유지됩니다.</p>
+            </div>
+          </div>
+          <div class="actions">
+            <button class="button outline" type="submit">스타일 저장</button>
+            <button class="button primary" id="use-avatar" type="button">이 아바타로 공연 만들기</button>
+          </div>
+        </form>
+      </section>
+      <section class="creative-panel" id="creative-music" aria-label="음원 생성" hidden>
+        <p class="muted">Suno 연동 시연 · 입력을 바탕으로 짧은 합성 음원을 만듭니다.</p>
+        <form id="music-generate" class="stack-form">
+          <label for="music-title">곡 제목</label><input id="music-title" name="title" maxlength="48" required>
+          <label for="music-prompt">음원 프롬프트</label>
+          <textarea id="music-prompt" name="prompt" minlength="3" maxlength="400" placeholder="예: 몽환적인 밤하늘을 그리는 신스팝" required></textarea>
+          <div class="creative-fields">
+            <label>장르<select name="genre"><option>Synth pop</option><option>K-pop</option><option>R&amp;B</option></select></label>
+            <label>템포(BPM)<input name="bpm" type="number" min="72" max="150" value="116" required></label>
+            <label>길이(초)<input name="seconds" type="number" min="8" max="30" value="14" required></label>
+          </div>
+          <button class="button primary" type="submit">Suno 모의 음원 생성</button>
+        </form>
+        <div id="music-library" class="stack-form" hidden>
+          <label for="saved-music">생성한 음원</label><select id="saved-music"></select>
+          <audio id="generated-audio" controls preload="metadata"></audio>
+          <button class="button outline" id="use-music" type="button">이 음원을 공연에 사용</button>
+        </div>
+      </section>
+      <section class="creative-panel" id="creative-motion" aria-label="안무 추천" hidden>
+        <p class="muted">프롬프트와 BPM으로 2D 무대의 흔들림, 박자 강조, 카메라 이동을 시연합니다.</p>
+        <form id="motion-generate" class="stack-form">
+          <label for="motion-prompt">안무 프롬프트</label>
+          <textarea id="motion-prompt" name="prompt" minlength="3" maxlength="400" placeholder="예: 후렴에 박자를 강조하는 움직임" required></textarea>
+          <div class="creative-fields">
+            <label>움직임<select name="style"><option value="auto">프롬프트에 맞춰 추천</option><option value="sway">좌우 스텝</option><option value="pulse">박자 강조</option><option value="glide">무대 글라이드</option></select></label>
+            <label>템포(BPM)<input name="bpm" type="number" min="72" max="150" value="116" required></label>
+          </div>
+          <button class="button primary" type="submit">모의 안무 추천</button>
+        </form>
+        <div id="motion-library" class="stack-form" hidden>
+          <label for="saved-motion">저장된 안무</label><select id="saved-motion"></select>
+          <div class="creative-motion-stage"><img id="motion-demo-avatar" src="/assets/avatars/0-straight-noir.webp" alt="안무 미리보기 아바타"></div>
+          <div class="actions">
+            <button class="button outline" id="play-motion" type="button">안무 미리보기</button>
+            <button class="button primary" id="use-motion" type="button">이 안무를 공연에 사용</button>
+          </div>
+        </div>
+      </section>
+      <section class="creative-panel" id="creative-stage" aria-label="무대 꾸미기" hidden>
+        <form id="stage-compose" class="stack-form">
+          <label for="stage-prompt">무대 프롬프트</label>
+          <textarea id="stage-prompt" name="prompt" minlength="3" maxlength="400" placeholder="예: 달빛이 비치는 대나무 정원, 보라색 조명" required></textarea>
+          <div class="actions">
+            <button class="button primary" type="submit">프롬프트로 무대 꾸미기</button>
+            <button class="button outline" id="stage-random" type="button">랜덤 무대 적용</button>
+          </div>
+          <p class="muted">예시 배경과 조명을 조합하는 모의 생성입니다.</p>
+        </form>
+        <div class="stage-selection-head">
+          <h3>기본 무대</h3><span class="muted" id="stage-active" role="status"></span><button class="text-button" id="stage-reset" type="button" hidden>기본으로 되돌리기</button>
+        </div>
+        <div id="stage-presets" class="stage-tile-grid"></div>
+        <div class="stage-selection-head">
+          <h3>무대 에셋 스토어</h3>
+          <span class="muted">시연용 토큰 · 공연 등록 시 1회 차감</span>
+        </div>
+        <div id="stage-listings" class="stage-tile-grid"></div>
+        <details class="stage-listing-form">
+          <summary>내가 만든 무대 판매 등록</summary>
+          <form id="stage-publish" class="stack-form">
+            <label for="listing-title">무대 이름</label><input name="title" id="listing-title" maxlength="60" required>
+            <label for="listing-image">배경 이미지</label><input type="file" id="listing-image" name="image" accept="image/jpeg,image/png,image/webp" required>
+            <div class="creative-fields">
+              <label>이용 기간(일)<input name="days" type="number" value="7" min="1" max="30" required></label>
+              <label>사용 횟수<input name="uses" type="number" value="3" min="1" max="10" required></label>
+            </div>
+            <label class="rights"><input name="rights" type="checkbox" value="confirmed" required> 이 배경을 공개하고 다른 창작자에게 이용을 허락할 권한이 있습니다.</label>
+            <button type="submit" class="button outline">스토어에 등록</button>
+            <p class="muted">배경은 JPG·PNG·WebP, 최대 3MB입니다. 등록된 무대는 구매자에게 1토큰에 제공됩니다.</p>
+          </form>
+        </details>
+      </section>
+      <p class="status-line" id="creative-status" role="status"></p>
+    </section>
+    <div class="studio-workbench" id="studio-workbench">
+      <section class="panel creator-panel" aria-labelledby="register-title">
+        <h2 id="register-title">새 공연 만들기</h2>
+        <form class="stack-form creator-form" id="performance-form">
+          <label for="artist">아티스트 이름</label>
+          <input id="artist" name="artist" maxlength="48" required placeholder="예: Luna">
+          <label for="title">공연 제목</label>
+          <input id="title" name="title" maxlength="80" required placeholder="예: Midnight Signal">
+          <p id="performance-selections" class="muted" hidden></p>
+          <div class="draft-source">
+            <div class="source-heading"><strong>2D 아바타</strong><button class="text-button" type="button" data-creative-jump="avatars">아바타 보관함 →</button></div>
+            <p id="draft-avatar-status" class="muted" hidden></p>
+            <button class="text-button" type="button" id="change-draft-avatar" hidden>이미지 직접 업로드</button>
+            <div id="draft-avatar-upload">
+              <label for="image">아바타 이미지 파일</label>
+              <input id="image" name="image" type="file" accept="image/jpeg,image/png,image/webp" required aria-describedby="image-help">
+              <small id="image-help">직접 만든 이미지 또는 공개 사용 권한이 있는 파일 · JPG, PNG, WebP · 최대 3MB</small>
+            </div>
+          </div>
+          <div class="draft-source">
+            <div class="source-heading"><strong>공연 음원</strong><button class="text-button" type="button" data-creative-jump="music">음원 생성 →</button></div>
+            <div class="source-options" aria-label="음원 가져오는 방식">
+              <button class="button small outline" type="button" data-audio-source="generated" aria-pressed="true">생성 음원</button>
+              <button class="button small outline" type="button" data-audio-source="upload" aria-pressed="false">직접 업로드</button>
+            </div>
+            <div id="draft-generated-audio">
+              <p id="draft-song-status" class="muted" role="status">음원을 생성하면 이 공연에 자동으로 연결됩니다.</p>
+              <label for="draft-song">보관함 음원</label>
+              <select id="draft-song" hidden></select>
+            </div>
+            <div id="draft-audio-upload" hidden>
+              <label for="audio">내 음원 파일</label>
+              <input id="audio" name="audio" type="file" accept="audio/*,.m4a,.flac,.ogg,.webm" aria-describedby="audio-help" disabled>
+              <small id="audio-help">5–60초 · 최대 12MB</small>
+            </div>
+          </div>
+          <div class="draft-source">
+            <div class="source-heading"><strong>무대 배경</strong><button class="text-button" type="button" data-creative-jump="stage">무대 꾸미기 →</button></div>
+            <p id="draft-stage-status" class="muted">기본 무대</p>
+          </div>
+          <label class="rights"><input type="checkbox" name="rights" value="confirmed" required> 공연에 사용한 이미지와 음원을 경연에서 공개할 권한이 있습니다.</label>
+          <button class="button primary" type="submit">공연 등록 및 AI 분석</button>
+          <p role="status" class="status-line" id="upload-status"></p>
+        </form>
+      </section>
+      <section class="panel creator-panel" aria-labelledby="preview-title">
+        <h2 id="preview-title">내 무대 미리보기</h2>
+        <div class="creator-preview">
+          <div class="stage-preview-space" id="draft-stage"><img id="draft-image" alt="선택한 2D 아바타" hidden><span id="preview-placeholder">아바타 이미지를 선택하세요</span></div>
+          <div class="stage-preview-copy"><strong id="draft-title">공연 제목</strong><span id="draft-artist">아티스트 이름</span></div>
+          <div class="performance-controls">
+            <button class="button primary" id="draft-play-performance" type="button" disabled>완성 공연 재생</button>
+            <p class="muted" id="draft-performance-ready" role="status">아바타와 음원을 연결해 주세요.</p>
+          </div>
+          <audio id="draft-audio" controls preload="metadata" hidden></audio>
+          <p class="muted performance-model-status" id="draft-model-status" role="status"></p>
+        </div>
+        <p class="muted hint">AI는 등록 음원의 멜로디 선명도, 지속음 안정성, 녹음 여유를 평가합니다.</p>
+      </section>
+    </div>
+    <section class="panel creator-panel studio-list-panel" aria-labelledby="my-performances">
+      <div class="section-head"><h2 id="my-performances">내 공연</h2><button type="button" class="text-button" id="reload-performances">새로고침</button></div>
+      <div id="performance-list"></div>
+      <p id="performances-status" role="status" class="status-line"></p>
+    </section>
+    <section id="contests" class="panel creator-panel studio-list-panel" aria-labelledby="contests-title">
+      <div class="section-head"><h2 id="contests-title">사용자 경연</h2><button type="button" class="text-button" id="reload-contests">새로고침</button></div>
+      <div id="studio-showcase" class="hint"></div>
+      <div id="contest-list" class="hint"></div>
+    </section>
+  </div>
+
+  <div id="arena-page" hidden>
+    <header class="studio-heading">
+      <p class="muted" id="room-type">사용자 경연</p>
+      <h1 id="room-title">경연 무대</h1>
+      <p id="room-status" role="status" class="muted"></p>
+    </header>
+    <div class="arena-playback-bar">
+      <button class="button primary" id="arena-play-all" type="button" disabled>두 공연 연속 재생</button>
+      <p class="muted" id="arena-playback-status" role="status"></p>
+    </div>
+    <div id="room-performances" class="arena-performances"></div>
+    <section class="panel creator-panel studio-list-panel" aria-labelledby="vote-title">
+      <div class="section-head"><h2 id="vote-title">관객 투표</h2><span class="muted">AI 심사 50% · 관객 투표 50%</span></div>
+      <div id="room-vote"></div>
+      <p id="vote-status" role="status" class="status-line"></p>
+    </section>
+    <p class="hint"><a class="result-link" href="/studio#contests">사용자 경연 목록으로 돌아가기</a></p>
+  </div>
+  <dialog id="remove-performance" class="stage-delete-dialog" aria-labelledby="remove-performance-title">
+    <form method="dialog">
+      <h2 id="remove-performance-title">공연 삭제</h2>
+      <p id="remove-performance-copy" class="muted"></p>
+      <div class="actions">
+        <button class="button outline" value="cancel" autofocus>취소</button>
+        <button class="button stage-danger" value="remove">삭제</button>
+      </div>
+    </form>
+  </dialog>
+  <p id="studio-error" role="status" class="status-line"></p>
+  <footer><span>ALTER STAGE</span><span>개발용 프로토타입</span></footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,30 @@
+{
+  "name": "alter-stage",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0 <25"
+  },
+  "scripts": {
+    "dev": "node --watch src/server.ts",
+    "check": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "test": "node --test test/*.test.ts",
+    "session": "node src/session-cli.ts",
+    "studio:setup": "bash scripts/setup-studio.sh",
+    "studio:showcase": "node scripts/seed-showcase.ts"
+  },
+  "dependencies": {
+    "@mediapipe/selfie_segmentation": "0.1.1675465747",
+    "nodemailer": "^10.6.4",
+    "three": "0.180.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "@types/nodemailer": "^8.0.2",
+    "typescript": "5.9"
+  }
+}

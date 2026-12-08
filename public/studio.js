@@ -1,0 +1,670 @@
+import { createPerformancePlayer } from './performance-player.js'
+import { mountCreative } from './creative.js'
+import { accountHref, accountRequest } from './identity.js'
+
+const root = '/api/v1/studio'
+const roomId = /^\/arena\/([0-9a-f-]{36})$/.exec(location.pathname)?.[1]
+const storageKey = 'alter-stage-studio-session-v1'
+const errorText = {
+  ACCOUNT_REQUIRED: '로그인한 계정이 필요합니다.',
+  CREATIVE_CANDIDATE_ALREADY_SAVED: '이 시안 묶음에서는 이미 아바타를 한 개 저장했습니다.',
+  STUDIO_PERFORMANCE_REMOVED: '내 공연에서 삭제된 항목입니다.',
+  STAGE_LICENSE_REQUIRED: '이 무대의 이용권이 만료됐거나 사용 횟수를 모두 사용했습니다.',
+  STAGE_IMAGE_TOO_LARGE: '무대 배경은 3MB까지 등록할 수 있습니다.',
+  STAGE_IMAGE_FORMAT: 'JPG, PNG, WebP 배경을 선택해 주세요.',
+  STAGE_LISTING_LIMIT: '무대는 계정당 10개까지 등록할 수 있습니다.',
+  CREATIVE_NO_TOKENS: '기본 토큰이 부족합니다.',
+  CREATIVE_LIMIT: '저장할 수 있는 시안 한도에 도달했습니다.',
+  CREATIVE_ASSET_NOT_FOUND: '내 보관함에서 해당 항목을 찾을 수 없습니다.',
+  ACCOUNT_EMAIL_UNVERIFIED: '이메일 인증을 완료한 계정만 출전하고 투표할 수 있습니다.',
+  STUDIO_REQUEST_REQUIRED: '스튜디오 페이지에서 다시 시도해 주세요.',
+  STUDIO_MEDIA_REQUIRED: '이미지와 음원을 모두 선택해 주세요.',
+  STUDIO_IMAGE_FORMAT: 'JPG, PNG, WebP 이미지 한 장을 선택해 주세요.',
+  STUDIO_IMAGE_DIMENSIONS: '가로와 세로가 각각 96픽셀 이상인 이미지를 선택해 주세요.',
+  STUDIO_AUDIO_FORMAT: '재생 가능한 MP3, WAV, M4A, FLAC, OGG 또는 WebM 음원을 선택해 주세요.',
+  STUDIO_AUDIO_DURATION: '음원 길이는 5초 이상 60초 이하여야 합니다.',
+  STUDIO_AUDIO_SILENT: '음량 신호가 부족합니다. 소리가 들리는 음원을 등록해 주세요.',
+  STUDIO_AUDIO_NO_MELODY: '분석 가능한 우세 멜로디가 부족합니다. 멜로디가 더 뚜렷한 음원을 선택해 주세요.',
+  STUDIO_ANALYSIS_UNAVAILABLE: '현재 AI 분석을 완료할 수 없습니다. 잠시 뒤 다시 시도해 주세요.',
+  STUDIO_FILE_TOO_LARGE: '이미지는 3MB, 음원은 12MB까지 등록할 수 있습니다.',
+  STUDIO_WORKER_BUSY: '다른 공연을 분석 중입니다. 잠시 뒤 다시 시도해 주세요.',
+  STUDIO_UPLOAD_LIMIT: '이 스튜디오에서 등록할 수 있는 공연은 최대 10개입니다.',
+  STUDIO_ALREADY_WAITING: '이미 대기 중인 공연이 있습니다.',
+  STUDIO_CONTEST_NOT_FOUND: '경연을 찾을 수 없습니다.',
+  BALLOT_ALREADY_CAST: '이미 이 경연에 투표했습니다.',
+  VOTING_NOT_OPEN: '투표 가능 시간이 아닙니다.',
+  PARTICIPANT_CANNOT_VOTE: '이 경연에 출전한 아티스트는 투표할 수 없습니다.',
+  INVALID_INPUT: '공연 이름, 파일과 공개 권한 확인란을 확인해 주세요.',
+}
+let account
+let verificationRequired = true
+let legacy
+try { legacy = JSON.parse(localStorage.getItem(storageKey)) } catch { legacy = null }
+
+function node(tag, label, className) {
+  const element = document.createElement(tag)
+  if (label !== undefined) element.textContent = label
+  if (className) element.className = className
+  return element
+}
+
+function button(label, handler, style = 'outline') {
+  const element = node('button', label, `button ${style}`)
+  element.type = 'button'
+  element.addEventListener('click', handler)
+  return element
+}
+
+function link(label, href, className = 'button outline') {
+  const element = node('a', label, className)
+  element.href = href
+  return element
+}
+
+async function request(path, { method = 'GET', body, media = false } = {}) {
+  const headers = {}
+  if (method === 'POST' || method === 'DELETE') headers['x-alter-stage-account'] = '1'
+  if (body && !(body instanceof FormData)) {
+    headers['content-type'] = 'application/json'
+    body = JSON.stringify(body)
+  }
+  const response = await fetch(path, { method, headers, body })
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(errorText[data.code] ?? '요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요.')
+  }
+  return media ? response.blob() : response.json()
+}
+
+const mediaUrl = (id, kind) => `${root}/performances/${encodeURIComponent(id)}/${kind}`
+const arenaUrl = id => `/arena/${encodeURIComponent(id)}`
+const resultUrl = id => `/matches/${encodeURIComponent(id)}`
+
+function row(title, description) {
+  const item = node('div', undefined, 'entry-row')
+  const copy = node('div', undefined, 'entry-copy')
+  copy.append(node('strong', title), node('span', description, 'muted'))
+  const actions = node('div', undefined, 'entry-actions')
+  item.append(copy, actions)
+  return { item, actions }
+}
+
+async function showStudio() {
+  document.querySelector('#studio-page').hidden = false
+  const form = document.querySelector('#performance-form')
+  const image = document.querySelector('#draft-image')
+  const audio = document.querySelector('#draft-audio')
+  const placeholder = document.querySelector('#preview-placeholder')
+  const previewTitle = document.querySelector('#draft-title')
+  const previewArtist = document.querySelector('#draft-artist')
+  const uploadStatus = document.querySelector('#upload-status')
+  const performanceStatus = document.querySelector('#performances-status')
+  const performanceList = document.querySelector('#performance-list')
+  const contestList = document.querySelector('#contest-list')
+  const accountNotice = document.querySelector('#studio-account-notice')
+  if (!account) {
+    document.querySelector('#studio-workbench').hidden = true
+    accountNotice.hidden = false
+    accountNotice.append(
+      node('span', '공연 등록과 출전 기록을 보려면 로그인해 주세요.'),
+      link('로그인', accountHref('/studio')),
+      link('회원가입', accountHref('/studio', 'register')),
+    )
+  } else if (legacy?.token) {
+    accountNotice.hidden = false
+    const notice = node('span', '이 브라우저의 기존 공연을 현재 계정으로 옮길 수 있습니다.')
+    const importButton = button('이전 공연 가져오기', async () => {
+      importButton.disabled = true
+      try {
+        const { moved } = await accountRequest('import-studio', { token: legacy.token })
+        legacy = null
+        try { localStorage.removeItem(storageKey) } catch {}
+        accountNotice.replaceChildren(node('p', `기존 공연 ${moved}건을 이 계정으로 옮겼습니다.`, 'muted'))
+        await loadPerformances()
+      } catch (error) {
+        performanceStatus.textContent = error.message
+        importButton.disabled = false
+      }
+    })
+    accountNotice.append(notice, importButton)
+  }
+  if (account && verificationRequired && !account.emailVerified) {
+    accountNotice.hidden = false
+    accountNotice.append(node('p', '출전하고 투표하려면 가입한 이메일 주소를 인증해 주세요.', 'muted'),
+      link('이메일 인증 확인', accountHref('/studio')))
+  }
+  let requestId = crypto.randomUUID()
+  let previewImageUrl, previewAudioUrl
+  let previewRevision = 0
+  const applied = {}
+  let loadedPhoto, loadedAudio
+  let savedPreviewId
+  let creativeControls
+  let audioSource = 'generated'
+  const draftStage = document.querySelector('#draft-stage')
+  const play = document.querySelector('#draft-play-performance')
+  const ready = document.querySelector('#draft-performance-ready')
+  const draftPlayer = createPerformancePlayer({
+    stage: draftStage, portrait: image, audio,
+    modelStatus: document.querySelector('#draft-model-status'),
+    onPlayback(playing) {
+      play.textContent = playing ? '공연 일시정지' : audio.currentTime && !audio.ended ? '공연 이어 보기' : '완성 공연 재생'
+    },
+  })
+  play.addEventListener('click', async () => {
+    if (!audio.paused) {
+      audio.pause()
+      return
+    }
+    try {
+      if (audio.ended) audio.currentTime = 0
+      await audio.play()
+    } catch {
+      ready.textContent = '음원을 재생할 수 없습니다. 음원 파일을 확인해 주세요.'
+    }
+  })
+  const draftSong = document.querySelector('#draft-song')
+  let draftTracks = []
+  let previousPerformances, previousContests
+  let uploading = false
+
+  function setPreview(photo, recording, title, artist, motion, backdrop) {
+    if (loadedPhoto !== photo) {
+      if (previewImageUrl) URL.revokeObjectURL(previewImageUrl)
+      previewImageUrl = photo ? URL.createObjectURL(photo) : undefined
+      loadedPhoto = photo
+      draftPlayer.setPortrait(previewImageUrl)
+    }
+    if (loadedAudio !== recording) {
+      if (previewAudioUrl) URL.revokeObjectURL(previewAudioUrl)
+      previewAudioUrl = recording ? URL.createObjectURL(recording) : undefined
+      loadedAudio = recording
+      if (previewAudioUrl) audio.src = previewAudioUrl
+      else audio.removeAttribute('src')
+      audio.load()
+    }
+    placeholder.hidden = Boolean(photo)
+    audio.hidden = !recording
+    play.disabled = !photo || !recording
+    draftPlayer.setStage(backdrop)
+    draftPlayer.setMotion(motion)
+    ready.textContent = play.disabled ? '아바타와 음원을 연결해 주세요.'
+      : [backdrop?.title ?? '기본 무대', '아바타', '음원', motion ? '안무' : null].filter(Boolean).join(' · ')
+    previewTitle.textContent = title.trim() || '공연 제목'
+    previewArtist.textContent = artist.trim() || '아티스트 이름'
+  }
+
+  function showInputs() {
+    savedPreviewId = undefined
+    setPreview(
+      applied.avatar?.blob ?? form.elements.image.files[0],
+      audioSource === 'generated' ? applied.song?.blob : form.elements.audio.files[0],
+      form.elements.title.value, form.elements.artist.value, applied.motion?.asset, applied.stage?.asset,
+    )
+  }
+
+  function drawSelections() {
+    const note = document.querySelector('#performance-selections')
+    const avatar = applied.avatar?.asset
+    const song = audioSource === 'generated' ? applied.song?.asset : undefined
+    const stage = applied.stage?.asset
+    const labels = [applied.motion ? '선택한 안무' : null].filter(Boolean)
+    note.textContent = `공연에 연결됨 · ${labels.join(' · ')}`
+    note.hidden = labels.length === 0
+    const avatarStatus = document.querySelector('#draft-avatar-status')
+    avatarStatus.hidden = !avatar
+    avatarStatus.textContent = avatar ? `${avatar.name} · 보관함 아바타 적용됨` : ''
+    document.querySelector('#change-draft-avatar').hidden = !avatar
+    document.querySelector('#draft-avatar-upload').hidden = Boolean(avatar)
+    form.elements.image.disabled = Boolean(avatar)
+    form.elements.image.required = !avatar
+    document.querySelector('#draft-generated-audio').hidden = audioSource !== 'generated'
+    document.querySelector('#draft-audio-upload').hidden = audioSource !== 'upload'
+    form.elements.audio.disabled = audioSource !== 'upload'
+    form.elements.audio.required = audioSource === 'upload'
+    document.querySelector('#draft-song-status').textContent = song
+      ? `「${song.title}」 · 생성 음원 적용됨` : '음원을 생성하면 이 공연에 자동으로 연결됩니다.'
+    draftSong.value = song?.id ?? ''
+    draftSong.hidden = draftTracks.length === 0
+    document.querySelector('label[for="draft-song"]').hidden = draftTracks.length === 0
+    for (const option of document.querySelectorAll('[data-audio-source]')) {
+      option.setAttribute('aria-pressed', String(option.dataset.audioSource === audioSource))
+    }
+    document.querySelector('#draft-stage-status').textContent = stage?.title ?? '기본 무대'
+  }
+
+  function selectAsset(kind, asset, blob) {
+    if (asset) applied[kind] = { asset, blob }
+    else delete applied[kind]
+    if (kind === 'avatar' && asset) {
+      form.elements.image.value = ''
+      if (!form.elements.artist.value.trim()) form.elements.artist.value = asset.name
+    }
+    if (kind === 'song') {
+      audioSource = 'generated'
+      form.elements.audio.value = ''
+      if (!form.elements.title.value.trim()) form.elements.title.value = asset.title
+    }
+    requestId = crypto.randomUUID()
+    previewRevision++
+    drawSelections()
+    showInputs()
+  }
+
+  function setTrackOptions(songs) {
+    draftTracks = songs
+    draftSong.replaceChildren(new Option('생성한 음원 선택', ''), ...songs.map(song => new Option(song.title, song.id)))
+    drawSelections()
+  }
+
+  for (const option of document.querySelectorAll('[data-audio-source]')) {
+    option.addEventListener('click', () => {
+      audioSource = option.dataset.audioSource
+      requestId = crypto.randomUUID()
+      previewRevision++
+      drawSelections()
+      showInputs()
+    })
+  }
+  document.querySelector('#change-draft-avatar').addEventListener('click', () => selectAsset('avatar', null))
+  drawSelections()
+
+  for (const key of ['image', 'audio']) {
+    form.elements[key].addEventListener('change', () => {
+      if (form.elements[key].files.length) delete applied[key === 'image' ? 'avatar' : 'song']
+      drawSelections()
+      requestId = crypto.randomUUID()
+      previewRevision++
+      showInputs()
+    })
+  }
+  for (const key of ['title', 'artist']) {
+    form.elements[key].addEventListener('input', () => {
+      const target = key === 'title' ? previewTitle : previewArtist
+      target.textContent = form.elements[key].value.trim() || (key === 'title' ? '공연 제목' : '아티스트 이름')
+      previewRevision++
+      requestId = crypto.randomUUID()
+    })
+  }
+
+  async function preview(performance, control) {
+    const revision = ++previewRevision
+    control.disabled = true
+    try {
+      const [photo, recording] = await Promise.all([
+        request(mediaUrl(performance.id, 'image'), { media: true }),
+        request(mediaUrl(performance.id, 'audio'), { media: true }),
+      ])
+      if (revision === previewRevision) {
+        setPreview(photo, recording, performance.title, performance.artist, performance.motion, performance.stage)
+        savedPreviewId = performance.id
+      }
+    } catch (error) {
+      performanceStatus.textContent = error.message
+    } finally {
+      control.disabled = false
+    }
+  }
+
+  async function enter(performance, control) {
+    control.disabled = true
+    try {
+      const entry = await request(`${root}/performances/${performance.id}/enter`, { method: 'POST' })
+      performanceStatus.textContent = entry.matchId ? '경기가 편성됐습니다.' : '출전 신청을 접수했습니다. 다른 공연이 등록되면 편성됩니다.'
+      await Promise.all([loadPerformances(), loadContests()])
+    } catch (error) {
+      performanceStatus.textContent = error.message
+    } finally {
+      control.disabled = false
+    }
+  }
+
+  const deleteDialog = document.querySelector('#remove-performance')
+  function confirmRemoval(performance) {
+    deleteDialog.returnValue = 'cancel'
+    document.querySelector('#remove-performance-copy').textContent = performance.matchId
+      ? `「${performance.title}」을 내 공연에서 삭제합니다. 이미 편성된 경기와 공개 기록은 유지됩니다.`
+      : `「${performance.title}」의 등록 파일을 삭제합니다. 대기 중인 출전 신청도 함께 취소됩니다.`
+    deleteDialog.showModal()
+    return new Promise(resolve => {
+      deleteDialog.addEventListener('close', () => resolve(deleteDialog.returnValue === 'remove'), { once: true })
+    })
+  }
+
+  async function removePerformance(performance, control) {
+    if (!await confirmRemoval(performance)) return
+    control.disabled = true
+    try {
+      const deleted = await request(`${root}/performances/${performance.id}`, { method: 'DELETE' })
+      performanceStatus.textContent = deleted.retained ? '내 공연에서 삭제했습니다. 경기 기록은 유지됩니다.'
+        : '공연을 삭제했습니다.'
+      if (savedPreviewId === performance.id) showInputs()
+      await loadPerformances()
+    } catch (error) {
+      performanceStatus.textContent = error.message
+    } finally {
+      control.disabled = false
+    }
+  }
+
+  async function loadPerformances() {
+    try {
+      const performances = account ? await request(`${root}/performances`) : []
+      const next = JSON.stringify(performances)
+      if (next === previousPerformances) return
+      previousPerformances = next
+      if (!performances.length) {
+        performanceList.replaceChildren(node('p', account ? '등록한 공연이 여기에 표시됩니다.' : '로그인하면 내 아바타, 공연과 출전 기록을 볼 수 있습니다.', 'muted'))
+        return
+      }
+      performanceList.replaceChildren(...performances.map(performance => {
+        const result = { WIN: '승리', LOSS: '패배', TIE: '무승부' }[performance.outcome]
+        const status = result ? `${result} · ${performance.scoreBps / 100}점`
+          : { READY: 'AI 분석 완료', WAITING: '상대 대기 중', MATCHED: '경기 편성 완료' }[performance.status]
+        const { item, actions } = row(performance.title, `${performance.artist} · ${Math.round(performance.durationMs / 1000)}초 · ${status}`)
+        const thumb = node('img', undefined, 'creator-thumbnail')
+        thumb.src = mediaUrl(performance.id, 'image')
+        thumb.alt = `${performance.artist} 아바타`
+        thumb.loading = 'lazy'
+        item.firstElementChild.prepend(thumb)
+        actions.append(button('미리보기', event => void preview(performance, event.currentTarget)))
+        const destroy = button('삭제', event => void removePerformance(performance, event.currentTarget), 'stage-danger')
+        destroy.setAttribute('aria-label', `${performance.title} 삭제`)
+        actions.append(destroy)
+        if (performance.outcome) actions.append(link('출전 결과 보기', resultUrl(performance.matchId), 'button primary'))
+        else if (performance.matchId) actions.append(link('경연 보기', arenaUrl(performance.matchId), 'button primary'))
+        else if (performance.status === 'READY') {
+          if (!verificationRequired || account.emailVerified) actions.append(button('출전 신청', event => void enter(performance, event.currentTarget), 'primary'))
+          else actions.append(link('이메일 인증 후 출전', accountHref('/studio')))
+        }
+        return item
+      }))
+    } catch (error) {
+      performanceStatus.textContent = error.message
+    }
+  }
+
+  async function loadContests() {
+    try {
+      const contests = await request(`${root}/contests`)
+      const states = { PERFORMING: '관람 중', VOTING: '관객 투표 중', TALLYING: '집계 중', FINAL: '결과 발표' }
+      const next = JSON.stringify(contests.map(({ match }) => [match.id, match.state]))
+      if (next === previousContests) return
+      previousContests = next
+      if (!contests.length) {
+        contestList.replaceChildren(node('p', '두 출전 신청이 모이면 첫 경연이 열립니다.', 'muted'))
+        return
+      }
+      contestList.replaceChildren(...contests.map(({ match, performances, simulation }) => {
+        const contestants = performances.map(performance => performance.artist).join(' vs ')
+        const { item, actions } = row(contestants, (simulation ? '가상 경연 시연 · ' : '') + (states[match.state] ?? '경기 준비 중'))
+        actions.append(link('관람 및 투표', arenaUrl(match.id)))
+        if (match.result) actions.append(link('결과 보기', resultUrl(match.id)))
+        return item
+      }))
+    } catch (error) {
+      contestList.textContent = error.message
+    }
+  }
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault()
+    if (uploading) return
+    const submit = form.querySelector('[type=submit]')
+    const body = new FormData(form)
+    if ((body.get('image')?.size ?? 0) > 3 * 1024 * 1024 || (body.get('audio')?.size ?? 0) > 12 * 1024 * 1024) {
+      uploadStatus.textContent = errorText.STUDIO_FILE_TOO_LARGE
+      return
+    }
+    if (audioSource === 'generated' && !applied.song) {
+      uploadStatus.textContent = '음원을 생성하거나 보관함에서 고르세요. 내 음원은 직접 업로드에서 선택할 수 있습니다.'
+      return
+    }
+    body.set('id', requestId)
+    const stage = applied.stage?.asset
+    const avatar = applied.avatar?.asset
+    body.set('creative', JSON.stringify({
+      avatar: avatar ? { id: avatar.id, hair: avatar.hair, outfit: avatar.outfit } : undefined,
+      songId: audioSource === 'generated' ? applied.song?.asset.id : undefined,
+      motionId: applied.motion?.asset.id,
+      stage: stage?.source === 'listing' ? { source: stage.source, id: stage.id }
+        : stage ? { source: stage.source, id: stage.id, lighting: stage.lighting } : undefined,
+    }))
+    uploading = true
+    submit.disabled = true
+    uploadStatus.textContent = '파일을 검사하고 AI가 음원을 분석하고 있습니다…'
+    try {
+      await request(`${root}/performances`, { method: 'POST', body })
+      uploadStatus.textContent = '공연 등록과 AI 분석을 마쳤습니다. 내 공연에서 출전할 수 있습니다.'
+      if (body.get('id') === requestId) {
+        form.reset()
+        for (const kind of Object.keys(applied)) delete applied[kind]
+        audioSource = 'generated'
+        creativeControls?.clearStage?.()
+        drawSelections()
+        requestId = crypto.randomUUID()
+      }
+      await loadPerformances()
+      if (stage?.source === 'listing') void creativeControls?.refreshStages?.().catch(() => {})
+    } catch (error) {
+      uploadStatus.textContent = error.message
+    } finally {
+      uploading = false
+      submit.disabled = false
+    }
+  })
+
+  document.querySelector('#reload-performances').addEventListener('click', loadPerformances)
+  document.querySelector('#reload-contests').addEventListener('click', loadContests)
+  await Promise.all([loadPerformances(), loadContests()])
+  if (account) {
+    void mountCreative({ request, selectAsset, setTrackOptions }).then(controls => {
+      creativeControls = controls
+    }).catch(error => {
+      document.querySelector('#creative-status').textContent = error.message
+    })
+  }
+  setInterval(() => {
+    if (document.visibilityState === 'visible') void Promise.all([loadPerformances(), loadContests()])
+  }, 7000)
+}
+
+async function showArena() {
+  const arena = document.querySelector('#arena-page')
+  const title = document.querySelector('#room-title')
+  const status = document.querySelector('#room-status')
+  const cards = document.querySelector('#room-performances')
+  const voteArea = document.querySelector('#room-vote')
+  const feedback = document.querySelector('#vote-status')
+  const matchPath = `/api/v1/matches/${roomId}`
+  let payload
+  let loaded = false
+  let owner = false
+  let receipt = null
+  let ballotLoaded = false
+  let inFlight = false
+  let voting = false
+  let priorKey = ''
+  const tracks = []
+  const playAll = document.querySelector('#arena-play-all')
+  const playbackStatus = document.querySelector('#arena-playback-status')
+  let queueIndex = null
+
+  function stopQueue(label = '') {
+    queueIndex = null
+    playAll.textContent = '두 공연 연속 재생'
+    if (label) playbackStatus.textContent = label
+  }
+
+  async function startTrack(index) {
+    const track = tracks[index]
+    if (!track) {
+      stopQueue('두 공연이 끝났습니다.')
+      return
+    }
+    queueIndex = index
+    playAll.textContent = '연속 재생 중단'
+    track.audio.currentTime = 0
+    try {
+      await track.audio.play()
+    } catch {
+      stopQueue(`${track.artist}의 재생 버튼을 눌러 이어서 감상하세요.`)
+    }
+  }
+
+  playAll.addEventListener('click', () => {
+    if (queueIndex !== null) {
+      stopQueue('연속 재생을 중단했습니다.')
+      for (const track of tracks) track.audio.pause()
+    } else {
+      void startTrack(0)
+    }
+  })
+
+  function renderCards() {
+    if (payload.simulation) document.querySelector('#room-type').textContent = '가상 경연 시연 · 가상 창작자와 시연 투표'
+    title.textContent = payload.performances.map(performance => performance.artist).join(' vs ')
+    cards.replaceChildren(...payload.performances.map((performance, index) => {
+      const article = node('article', undefined, 'creator-preview')
+      const stage = node('div', undefined, 'stage-preview-space')
+      const portrait = node('img')
+      portrait.alt = `${performance.artist}의 2D 아바타`
+      stage.append(portrait)
+      const copy = node('div', undefined, 'stage-preview-copy')
+      copy.append(node('strong', performance.title),
+        node('span', performance.stage ? `${performance.artist} · ${performance.stage.title}` : performance.artist))
+      const audio = node('audio')
+      audio.controls = true
+      audio.preload = 'metadata'
+      audio.src = mediaUrl(performance.id, 'audio')
+      audio.setAttribute('aria-label', `${performance.artist} 공연 재생`)
+      const label = node('p', undefined, 'muted performance-model-status')
+      const player = createPerformancePlayer({
+        stage, portrait, audio, modelStatus: label,
+        onPlayback(playing) {
+          article.classList.toggle('is-playing', playing)
+          if (!playing) return
+          for (const track of tracks) if (track.audio !== audio) track.audio.pause()
+          if (queueIndex !== null && queueIndex !== index) stopQueue()
+          const prefix = queueIndex === index ? `${index + 1}/${tracks.length} · ` : ''
+          const place = performance.stage ? ` · ${performance.stage.title}` : ''
+          playbackStatus.textContent = `${prefix}${performance.artist} 공연 재생 중${place}`
+        },
+      })
+      player.setStage(performance.stage)
+      player.setMotion(performance.motion)
+      player.setPortrait(mediaUrl(performance.id, 'image'))
+      audio.addEventListener('ended', () => {
+        if (queueIndex === index) void startTrack(index + 1)
+        else playbackStatus.textContent = `${performance.artist} 공연이 끝났습니다.`
+      })
+      tracks.push({ audio, artist: performance.artist })
+      article.append(stage, copy, audio, label)
+      return article
+    }))
+    playAll.disabled = tracks.length < 2
+  }
+
+  function drawVote() {
+    const { match, opensAt } = payload
+    const deadline = match.voteClosesAt ?? opensAt
+    const seconds = Math.max(0, Math.ceil((Date.parse(deadline) - Date.parse(match.serverTime)) / 1000))
+    const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+    const lines = { PERFORMING: `두 공연을 감상하세요 · 투표 시작까지 ${time}`, VOTING: `투표 마감까지 ${time}`, TALLYING: '집계 중', FINAL: '최종 결과 발표' }
+    status.textContent = lines[match.state] ?? '공연 준비 중'
+    const key = [match.state, owner, receipt?.slot, voting].join()
+    if (key === priorKey) return
+    priorKey = key
+    voteArea.replaceChildren()
+    if (match.result) {
+      const winner = match.entries.find(entry => entry.slot === match.result.winnerSlot)
+      voteArea.append(node('p', winner ? `${winner.name} 승리` : '무승부'), link('AI 심사와 관객 점수 보기', resultUrl(roomId), 'result-link'))
+    } else if (receipt) {
+      const entry = match.entries.find(entry => entry.slot === receipt.slot)
+      voteArea.append(node('p', `${entry.name}에 투표했습니다.`))
+    } else if (owner) {
+      voteArea.append(node('p', '내가 출전한 경기에는 투표할 수 없습니다.', 'muted'))
+    } else if (match.state === 'VOTING' && !account) {
+      voteArea.append(link('로그인 후 투표', accountHref(arenaUrl(roomId)), 'button primary'))
+    } else if (match.state === 'VOTING' && verificationRequired && !account.emailVerified) {
+      voteArea.append(link('이메일 인증 후 투표', accountHref(arenaUrl(roomId)), 'button primary'))
+    } else if (match.state === 'VOTING') {
+      for (const entry of match.entries) {
+        const vote = button(`${entry.name} 투표`, () => cast(entry.slot), 'primary')
+        vote.disabled = voting
+        voteArea.append(vote)
+      }
+    } else {
+      voteArea.append(node('p', '공연 관람 시간이 끝나면 관객 투표가 자동으로 열립니다.', 'muted'))
+    }
+  }
+
+  async function cast(slot) {
+    if (voting) return
+    voting = true
+    feedback.textContent = ''
+    drawVote()
+    try {
+      const data = await request(`${matchPath}/ballots`, { method: 'POST', body: { slot } })
+      receipt = data.ballot
+    } catch (error) {
+      feedback.textContent = error.message
+      ballotLoaded = false
+    } finally {
+      voting = false
+      drawVote()
+    }
+  }
+
+  async function refresh() {
+    if (inFlight) return
+    inFlight = true
+    try {
+      payload = await request(`${root}/contests/${roomId}`)
+      owner = payload.viewerIsParticipant
+      if (!loaded) {
+        renderCards()
+        arena.hidden = false
+        loaded = true
+      }
+      if (!ballotLoaded && account) {
+        try {
+          const ballot = await request(`${matchPath}/ballots/me`)
+          receipt = ballot.ballot ?? receipt
+        } catch (error) {
+          feedback.textContent = error.message
+        }
+        ballotLoaded = true
+      }
+      drawVote()
+    } catch (error) {
+      document.querySelector('#studio-error').textContent = error.message
+    } finally {
+      inFlight = false
+    }
+  }
+
+  await refresh()
+  setInterval(() => {
+    if (payload?.match.state !== 'FINAL' && document.visibilityState === 'visible') void refresh()
+  }, 1000)
+}
+
+try {
+  const [config, identity] = await Promise.all([request(`${root}/config`), accountRequest()])
+  account = identity.account
+  verificationRequired = identity.verificationRequired !== false
+  const accountLink = document.querySelector('#studio-account')
+  accountLink.textContent = account ? '내 계정' : '로그인'
+  accountLink.href = accountHref(location.pathname + location.hash)
+  if (!config.enabled) throw new Error('이 환경에서는 아직 스튜디오 연동을 사용할 수 없습니다.')
+  if (roomId) await showArena()
+  else {
+    if (config.showcaseId) document.querySelector('#studio-showcase').replaceChildren(
+      link('가상 경연 시연 보기', arenaUrl(config.showcaseId), 'button outline'),
+    )
+    await showStudio()
+  }
+} catch (error) {
+  document.querySelector('#studio-error').textContent = error.message
+}

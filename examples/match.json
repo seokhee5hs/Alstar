@@ -1,0 +1,21 @@
+{
+  "entries": [
+    {
+      "artistId": "aurora", "ownerId": "creator-a", "name": "Aurora",
+      "performanceVersion": "demo-performance-a-v1", "avatarVersion": "demo-avatar-a-v1",
+      "songVersion": "demo-song-a-v1", "choreographyVersion": "demo-motion-a-v1",
+      "sceneVersion": "demo-scene-v1"
+    },
+    {
+      "artistId": "nova", "ownerId": "creator-b", "name": "Nova",
+      "performanceVersion": "demo-performance-b-v1", "avatarVersion": "demo-avatar-b-v1",
+      "songVersion": "demo-song-b-v1", "choreographyVersion": "demo-motion-b-v1",
+      "sceneVersion": "demo-scene-v1"
+    }
+  ],
+  "rules": { "version": "pilot-50-50-v1", "voteSeconds": 30, "audienceWeightBps": 5000 },
+  "judging": {
+    "source": "mock", "rubricVersion": "demo-rubric-v1", "inputVersion": "demo-judging-v1",
+    "scoresBps": [7000, 9000]
+  }
+}

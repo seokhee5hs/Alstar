@@ -1,0 +1,220 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
+import { writeTransaction } from './db.ts'
+import { DomainError } from './domain.ts'
+import { stageSelection } from './stages.ts'
+import { spendStudioTokens, tokenBalance } from './studio-tokens.ts'
+
+const request = z.uuid()
+const name = z.string().trim().min(1).max(48)
+const prompt = z.string().trim().min(3).max(400)
+export const hairStyles = ['straight', 'swept', 'wave'] as const
+export const outfits = ['noir', 'rose', 'cobalt'] as const
+export const moveStyles = ['sway', 'pulse', 'glide'] as const
+const style = { hair: z.enum(hairStyles), outfit: z.enum(outfits) }
+export const avatarPrompt = z.strictObject({ id: request, prompt })
+export const saveAvatar = z.strictObject({ jobId: request, candidate: z.number().int().min(0).max(2), name })
+export const musicPrompt = z.strictObject({
+  id: request, prompt, title: name, genre: z.enum(['K-pop', 'Synth pop', 'R&B']),
+  bpm: z.number().int().min(72).max(150), seconds: z.number().int().min(8).max(30),
+})
+export const motionPrompt = z.strictObject({
+  id: request, prompt, style: z.enum(['auto', ...moveStyles]), bpm: z.number().int().min(72).max(150),
+})
+export const updateAvatarStyle = z.strictObject({ id: request, ...style })
+export const creativeSelection = z.strictObject({
+  avatar: z.strictObject({ id: request, ...style }).optional(),
+  songId: request.optional(),
+  motionId: request.optional(),
+  stage: stageSelection.optional(),
+})
+
+type Style = { hair: typeof hairStyles[number]; outfit: typeof outfits[number] }
+type Motion = Omit<z.infer<typeof motionPrompt>, 'style'> & { style: typeof moveStyles[number]; provider: 'mock'; periodMs: number; keyframes: { x: number; y: number; scale: number }[] }
+type Song = z.infer<typeof musicPrompt> & { provider: 'suno-mock' }
+type Avatar = { id: string; name: string; identityRef: number } & Style
+type Candidate = { identityRef: number; style: Style }
+type AvatarBatch = { id: string; prompt: string; provider: 'mock'; candidates: Candidate[] }
+
+const avatarBatchCost = 1
+const seed = (value: string) => createHash('sha256').update(value).digest().readUInt32LE(0)
+const trace = {
+  sway: [{ x: -2, y: 0, scale: 1.06 }, { x: 2, y: -1, scale: 1.09 }, { x: -2, y: 0, scale: 1.06 }],
+  pulse: [{ x: 0, y: 0, scale: 1.025 }, { x: 0, y: -1.5, scale: 1.12 }, { x: 0, y: 0, scale: 1.025 }],
+  glide: [{ x: -3, y: -1, scale: 1.10 }, { x: 3, y: 0, scale: 1.12 }, { x: -3, y: -1, scale: 1.10 }],
+} as const
+
+export const portraitUrl = (identity: number, appearance: Style) =>
+  `/assets/avatars/${identity}-${appearance.hair}-${appearance.outfit}.webp`
+
+export function createCreative(db: DatabaseSync, clock: () => number) {
+  function findJob<T>(id: string, owner: string, kind: string): T | undefined {
+    const row = db.prepare('SELECT result_json FROM studio_creative_jobs WHERE id = ? AND account_id = ? AND kind = ?')
+      .get(id, owner, kind)
+    return row ? JSON.parse(row.result_json as string) as T : undefined
+  }
+
+  function requireJob<T>(id: string, owner: string, kind: string) {
+    const job = findJob<T>(id, owner, kind)
+    if (!job) throw new DomainError(404, 'CREATIVE_ASSET_NOT_FOUND')
+    return job
+  }
+
+  function saveJob<T extends { id: string }>(owner: string, kind: string, result: T, charge = false) {
+    return writeTransaction(db, () => {
+      const prior = findJob<T>(result.id, owner, kind)
+      if (prior) return prior
+      if (db.prepare('SELECT 1 FROM studio_creative_jobs WHERE id = ?').get(result.id)) {
+        throw new DomainError(409, 'CREATIVE_DUPLICATE_REQUEST')
+      }
+      const count = db.prepare('SELECT COUNT(*) AS count FROM studio_creative_jobs WHERE account_id = ?').get(owner)?.count as number
+      if (count >= 150) throw new DomainError(409, 'CREATIVE_LIMIT')
+      if (charge) spendStudioTokens(db, owner, avatarBatchCost)
+      db.prepare('INSERT INTO studio_creative_jobs VALUES (?, ?, ?, ?, ?)').run(
+        result.id, owner, kind, JSON.stringify(result), clock(),
+      )
+      return result
+    })
+  }
+
+  return {
+    library(owner: string) {
+      const avatars = db.prepare(`
+        SELECT id, name, identity_ref AS identityRef, hair, outfit FROM studio_avatars WHERE account_id = ? ORDER BY created_at DESC
+      `).all(owner) as Avatar[]
+      const recent = db.prepare(`
+        SELECT kind, result_json FROM studio_creative_jobs WHERE account_id = ? ORDER BY created_at DESC LIMIT 50
+      `).all(owner)
+      const latest = recent.find(row => row.kind === 'avatar')
+      const lastBatch = latest ? JSON.parse(latest.result_json as string) as AvatarBatch : null
+      const lastBatchSaved = lastBatch
+        ? Boolean(db.prepare('SELECT 1 FROM studio_avatars WHERE account_id = ? AND job_id = ?').get(owner, lastBatch.id))
+        : false
+      return {
+        tokens: tokenBalance(db, owner), avatarCost: avatarBatchCost, avatars,
+        songs: recent.filter(row => row.kind === 'music').map(row => JSON.parse(row.result_json as string) as Song),
+        motions: recent.filter(row => row.kind === 'motion').map(row => JSON.parse(row.result_json as string) as Motion),
+        lastBatch, lastBatchSaved,
+      }
+    },
+
+    generateAvatars(owner: string, input: z.infer<typeof avatarPrompt>) {
+      const ordering = seed(input.prompt) % 3
+      const preferred: Style = {
+        hair: /웨이브|곱슬|wavy|wave/i.test(input.prompt) ? 'wave'
+          : /올림|포니|가르마|swept|ponytail/i.test(input.prompt) ? 'swept' : 'straight',
+        outfit: /블루|파랑|코발트|blue/i.test(input.prompt) ? 'cobalt'
+          : /핑크|분홍|장미|rose|pink/i.test(input.prompt) ? 'rose' : 'noir',
+      }
+      const batch = saveJob<AvatarBatch>(owner, 'avatar', {
+        ...input, provider: 'mock',
+        candidates: [0, 1, 2].map(index => ({ identityRef: (index + ordering) % 3, style: preferred })),
+      }, true)
+      return { batch, tokens: tokenBalance(db, owner) }
+    },
+
+    addAvatar(owner: string, input: z.infer<typeof saveAvatar>) {
+      const batch = requireJob<AvatarBatch>(input.jobId, owner, 'avatar')
+      const choice = batch.candidates[input.candidate]
+      if (!choice) throw new DomainError(404, 'CREATIVE_ASSET_NOT_FOUND')
+      return writeTransaction(db, () => {
+        db.prepare(`INSERT INTO studio_avatars (id, account_id, job_id, candidate, identity_ref, name, hair, outfit, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(account_id, job_id) DO NOTHING`)
+          .run(randomUUID(), owner, input.jobId, input.candidate, choice.identityRef, input.name, choice.style.hair, choice.style.outfit, clock())
+        const saved = db.prepare(`
+          SELECT id, name, identity_ref AS identityRef, hair, outfit FROM studio_avatars WHERE account_id = ? AND job_id = ? AND candidate = ?
+        `).get(owner, input.jobId, input.candidate) as Avatar | undefined
+        if (!saved) throw new DomainError(409, 'CREATIVE_CANDIDATE_ALREADY_SAVED')
+        return saved
+      })
+    },
+
+    updateStyle(owner: string, input: z.infer<typeof updateAvatarStyle>) {
+      const updated = db.prepare('UPDATE studio_avatars SET hair = ?, outfit = ? WHERE id = ? AND account_id = ?')
+        .run(input.hair, input.outfit, input.id, owner)
+      if (!updated.changes) throw new DomainError(404, 'CREATIVE_ASSET_NOT_FOUND')
+      return db.prepare('SELECT id, name, identity_ref AS identityRef, hair, outfit FROM studio_avatars WHERE id = ?')
+        .get(input.id) as Avatar
+    },
+
+    generateSong(owner: string, input: z.infer<typeof musicPrompt>) {
+      return saveJob<Song>(owner, 'music', { ...input, provider: 'suno-mock' })
+    },
+
+    generateMotion(owner: string, input: z.infer<typeof motionPrompt>) {
+      const movement = input.style !== 'auto' ? input.style
+        : /후렴|박자|강조|강렬|pulse/i.test(input.prompt) ? 'pulse'
+        : /부드럽|카메라|이동|glide/i.test(input.prompt) ? 'glide' : 'sway'
+      return saveJob<Motion>(owner, 'motion', {
+        ...input, style: movement, provider: 'mock',
+        periodMs: Math.round((movement === 'pulse' ? 2 : 4) * 60_000 / input.bpm),
+        keyframes: [...trace[movement]],
+      })
+    },
+
+    songAudio(owner: string, id: string) {
+      return mockSunoAudio(requireJob<Song>(id, owner, 'music'))
+    },
+
+    async resolvePerformance(owner: string, selection: z.infer<typeof creativeSelection>) {
+      let image, audio
+      let avatar, song, motion
+      if (selection.avatar) {
+        const provided = selection.avatar
+        const record = db.prepare('SELECT id, name, identity_ref AS identityRef, hair, outfit FROM studio_avatars WHERE id = ? AND account_id = ?')
+          .get(provided.id, owner) as Avatar | undefined
+        if (!record) throw new DomainError(404, 'CREATIVE_ASSET_NOT_FOUND')
+        const photo = await readFile(new URL(`../public${portraitUrl(record.identityRef, provided).replace('/assets', '')}`, import.meta.url))
+        image = new File([new Uint8Array(photo)], 'generated-avatar.webp', { type: 'image/webp' })
+        avatar = { ...record, hair: provided.hair, outfit: provided.outfit }
+      }
+      if (selection.songId) {
+        song = requireJob<Song>(selection.songId, owner, 'music')
+        audio = new File([new Uint8Array(mockSunoAudio(song))], 'suno-mock.wav', { type: 'audio/wav' })
+      }
+      if (selection.motionId) motion = requireJob<Motion>(selection.motionId, owner, 'motion')
+      return { image, audio, snapshot: { avatar, song, motion } }
+    },
+  }
+}
+
+// Local Suno simulation. Same request parameters always produce the same, newly synthesized WAV.
+function mockSunoAudio(song: Song) {
+  const rate = 16000
+  const samples = song.seconds * rate
+  const wav = Buffer.alloc(44 + samples * 2)
+  wav.write('RIFF')
+  wav.writeUInt32LE(wav.length - 8, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(rate, 24)
+  wav.writeUInt32LE(rate * 2, 28)
+  wav.writeUInt16LE(2, 32)
+  wav.writeUInt16LE(16, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(samples * 2, 40)
+
+  const key = seed(song.prompt + song.genre)
+  const root = 57 + key % 9
+  const sequence = song.genre === 'R&B' ? [0, 3, 7, 10, 7, 3, 5, 2] : [0, 4, 7, 9, 7, 4, 2, 5]
+  const notes = sequence.map(interval => 440 * 2 ** ((root + interval - 69) / 12))
+  const step = 60 / song.bpm
+  for (let sample = 0; sample < samples; sample++) {
+    const time = sample / rate
+    const beat = Math.floor(time / step)
+    const position = time - beat * step
+    const note = notes[(beat + (key >>> 8) % 8) % sequence.length] ?? 440
+    const phase = 2 * Math.PI * note * position + .19 * Math.sin(2 * Math.PI * 5 * position)
+    const envelope = Math.min(1, position / .035, (step - position) / .07)
+    const vocal = (.35 * Math.sin(phase) + .13 * Math.sin(2 * phase) + .08 * Math.sin(3 * phase)) * envelope
+    const bass = .095 * Math.sin(Math.PI * note / 2 * position) * Math.sin(Math.PI * position / step)
+    const drum = .16 * Math.sin(2 * Math.PI * (52 * position + (1 - Math.exp(-18 * position)))) * Math.exp(-30 * position)
+    const fade = Math.min(1, time / .08, (song.seconds - time) / .12)
+    wav.writeInt16LE(Math.round((vocal + bass + drum) * fade * 29_000), 44 + sample * 2)
+  }
+  return wav
+}

@@ -1,0 +1,60 @@
+{
+  "source": "ai",
+  "rubricVersion": "vocal-audio-rubric-v1",
+  "inputVersion": "crepe-tiny-fb8bc3bfb1f8d21f",
+  "model": "CREPE Tiny",
+  "modelSha256": "409254d6a537cc432061112b7ec5f6fd283658f108fc2abc24db9c25858b42df",
+  "audioSha256": "603079b92889a7f676e3cf38d072679ca124fff4b1e9d38fbec34f638cdc4896",
+  "assessments": [
+    {
+      "performanceVersion": "demo-aurora-performance-v3",
+      "criteria": [
+        {
+          "id": "pitch",
+          "weightBps": 4500,
+          "scoreBps": 9754,
+          "reason": "기준 멜로디와 평균 3.7센트 차이였습니다. 분석 기준을 충족한 보컬 구간은 100%입니다."
+        },
+        {
+          "id": "timing",
+          "weightBps": 3000,
+          "scoreBps": 9333,
+          "reason": "보컬 시작점 9개를 기준 박자와 비교했습니다. 시작점은 평균 10.0ms 차이였습니다."
+        },
+        {
+          "id": "stability",
+          "weightBps": 2500,
+          "scoreBps": 9839,
+          "reason": "음을 유지하는 구간에서 각 음의 중심 높이보다 평균 1.8센트 흔들렸습니다."
+        }
+      ]
+    },
+    {
+      "performanceVersion": "demo-nova-performance-v3",
+      "criteria": [
+        {
+          "id": "pitch",
+          "weightBps": 4500,
+          "scoreBps": 9651,
+          "reason": "기준 멜로디와 평균 5.2센트 차이였습니다. 분석 기준을 충족한 보컬 구간은 100%입니다."
+        },
+        {
+          "id": "timing",
+          "weightBps": 3000,
+          "scoreBps": 9333,
+          "reason": "보컬 시작점 9개를 기준 박자와 비교했습니다. 시작점은 평균 10.0ms 차이였습니다."
+        },
+        {
+          "id": "stability",
+          "weightBps": 2500,
+          "scoreBps": 9636,
+          "reason": "음을 유지하는 구간에서 각 음의 중심 높이보다 평균 4.0센트 흔들렸습니다."
+        }
+      ]
+    }
+  ],
+  "scoresBps": [
+    9649,
+    9552
+  ]
+}

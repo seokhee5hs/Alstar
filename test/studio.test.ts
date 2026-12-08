@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { test } from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { createApi } from '../src/api.ts'
+import { issueSession, openDatabase } from '../src/db.ts'
+
+function tone(hz: number) {
+  const rate = 16000
+  const length = rate * 6
+  const wav = Buffer.alloc(44 + length * 2)
+  wav.write('RIFF')
+  wav.writeUInt32LE(wav.length - 8, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(rate, 24)
+  wav.writeUInt32LE(rate * 2, 28)
+  wav.writeUInt16LE(2, 32)
+  wav.writeUInt16LE(16, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(length * 2, 40)
+  for (let index = 0; index < length; index++) {
+    wav.writeInt16LE(Math.round(9000 * Math.sin(2 * Math.PI * hz * index / rate)), 44 + index * 2)
+  }
+  return wav
+}
+
+const configured = existsSync(process.env.ALTER_STAGE_CREPE_WEIGHTS ?? 'data/studio-model/model-tiny.h5')
+  && existsSync(process.env.ALTER_STAGE_STUDIO_PYTHON ?? 'data/studio-model/env/bin/python')
+
+test('creator media uploads pair two owners for real AI judging and audience voting', {
+  skip: configured ? false : 'Run npm run studio:setup to exercise the real upload worker',
+}, async t => {
+  const db = openDatabase(':memory:')
+  let now = Date.UTC(2026, 0, 1)
+  const verification = new Map<string, string>()
+  const server = createApi(db, () => now, undefined, false, true, {
+    async send(address, purpose, token) {
+      if (purpose === 'verify-email') verification.set(address, token)
+    },
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    db.close()
+  })
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const base = `http://127.0.0.1:${address.port}`
+  const studio = '/api/v1/studio'
+  async function call(path: string, method = 'GET', token?: string, body?: FormData | string) {
+    const headers: Record<string, string> = {}
+    if (token) headers.cookie = token
+    if (method === 'POST' || method === 'DELETE') headers['x-alter-stage-account'] = '1'
+    if (typeof body === 'string') headers['content-type'] = 'application/json'
+    return fetch(base + path, { method, headers, body })
+  }
+  const password = 'verified test password'
+  async function sign(email: string, mode = 'register') {
+    const response = await call(`/api/v1/account/${mode}`, 'POST', undefined, JSON.stringify({ email, password }))
+    assert.equal(response.status, mode === 'login' ? 200 : 201)
+    const cookie = response.headers.getSetCookie()[0]
+    assert.ok(cookie)
+    assert.ok(cookie.includes('HttpOnly'))
+    assert.ok(cookie.includes('SameSite=Lax'))
+    return cookie.split(';')[0]
+  }
+  const passwordInput = JSON.stringify({ email: 'creator-a@example.test', password })
+  const noActionHeader = await fetch(base + '/api/v1/account/register', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: passwordInput,
+  })
+  assert.equal(noActionHeader.status, 403)
+  const a = await sign('creator-a@example.test')
+  assert.equal((await call('/api/v1/account/register', 'POST', undefined, passwordInput)).status, 409)
+  assert.equal((await call('/api/v1/account/login', 'POST', undefined,
+    JSON.stringify({ email: 'creator-a@example.test', password: 'wrong password' }))).status, 401)
+  const b = await sign('creator-b@example.test')
+  const voter = await sign('voter@example.test')
+  const voterOtherDevice = await sign('VOTER@example.test', 'login')
+  const creatorOtherDevice = await sign('creator-a@example.test', 'login')
+  assert.ok(a && b && voter && voterOtherDevice && creatorOtherDevice)
+  async function verify(address: string) {
+    const token = verification.get(address)
+    assert.ok(token)
+    const response = await call('/api/v1/account/verify-email', 'POST', undefined, JSON.stringify({ token }))
+    assert.equal(response.status, 200)
+  }
+  await verify('creator-b@example.test')
+  const picture = new Blob([new Uint8Array(readFileSync(new URL('../public/stage.webp', import.meta.url)))], { type: 'image/webp' })
+  const toForm = (id: string, artist: string, hz: number, photo = picture) => {
+    const body = new FormData()
+    body.set('id', id)
+    body.set('artist', artist)
+    body.set('title', `${artist} stage`)
+    body.set('rights', 'confirmed')
+    body.set('image', photo, 'avatar.webp')
+    body.set('audio', new Blob([new Uint8Array(tone(hz))], { type: 'audio/wav' }), 'track.wav')
+    return body
+  }
+  const uploads = studio + '/performances'
+  const aId = randomUUID()
+  const bId = randomUUID()
+  assert.equal((await call(uploads, 'POST', a, toForm(randomUUID(), 'Invalid', 220, new Blob(['not an image'])))).status, 422)
+  assert.equal((await call(uploads, 'POST', a, toForm(aId, 'Artist One', 220))).status, 201)
+  const creative = studio + '/creative'
+  const jobId = randomUUID()
+  const generate = JSON.stringify({ id: jobId, prompt: '웨이브 헤어, 코발트 재킷' })
+  const initial = await (await call(creative, 'GET', b)).json()
+  const batch = await (await call(creative + '/avatars/generate', 'POST', b, generate)).json()
+  assert.equal(batch.batch.candidates.length, 3)
+  assert.equal(new Set(batch.batch.candidates.map((avatar: { identityRef: number }) => avatar.identityRef)).size, 3)
+  assert.equal(batch.tokens, initial.tokens - 1)
+  assert.equal((await (await call(creative + '/avatars/generate', 'POST', b, generate)).json()).tokens, batch.tokens)
+  const choose = JSON.stringify({ jobId, candidate: 0, name: 'Artist Two' })
+  assert.equal((await call(creative + '/avatars/save', 'POST', a, choose)).status, 404)
+  const avatar = await (await call(creative + '/avatars/save', 'POST', b, choose)).json()
+  const repeated = await (await call(creative + '/avatars/save', 'POST', b, choose)).json()
+  assert.equal(repeated.id, avatar.id)
+  assert.equal((await call(creative + '/avatars/save', 'POST', b, JSON.stringify({
+    jobId, candidate: 1, name: 'Rejected extra',
+  }))).status, 409)
+  const song = await (await call(creative + '/music', 'POST', b, JSON.stringify({
+    id: randomUUID(), prompt: '신스팝 야경', title: 'Synthetic Night', genre: 'Synth pop', bpm: 116, seconds: 8,
+  }))).json()
+  assert.equal(song.provider, 'suno-mock')
+  const wavUrl = `${creative}/music/${song.id}/audio`
+  assert.equal((await call(wavUrl, 'GET', a)).status, 404)
+  const wav = await call(wavUrl, 'GET', b)
+  assert.equal(wav.headers.get('content-type'), 'audio/wav')
+  assert.equal(Buffer.from(await wav.arrayBuffer()).toString('ascii', 0, 4), 'RIFF')
+  const motion = await (await call(creative + '/motion', 'POST', b, JSON.stringify({
+    id: randomUUID(), prompt: '후렴 박자 강조', style: 'auto', bpm: song.bpm,
+  }))).json()
+  assert.equal(motion.style, 'pulse')
+  const prepared = toForm(bId, 'Artist Two', 392)
+  prepared.delete('image')
+  prepared.delete('audio')
+  prepared.set('creative', JSON.stringify({ avatar: { id: avatar.id, hair: 'wave', outfit: 'cobalt' },
+    songId: song.id, motionId: motion.id, stage: { source: 'listing', id: 'aurora-vault' },
+  }))
+  assert.equal((await call(uploads, 'POST', b, prepared)).status, 403)
+  const store = studio + '/stages'
+  const listingForm = new FormData()
+  const listingId = randomUUID()
+  listingForm.set('id', listingId)
+  listingForm.set('title', 'Community Garden')
+  listingForm.set('rights', 'confirmed')
+  listingForm.set('days', '9')
+  listingForm.set('uses', '2')
+  listingForm.set('image', picture, 'garden.webp')
+  const published = await call(store + '/publish', 'POST', a, listingForm)
+  assert.equal(published.status, 201, await published.clone().text())
+  assert.equal((await call(`${store}/${listingId}/image`)).headers.get('content-type'), 'image/jpeg')
+  const purchased = await (await call(store + '/buy', 'POST', b, JSON.stringify({ id: randomUUID(), listingId }))).json()
+  assert.equal(purchased.entry.license.remaining, 2)
+  prepared.set('creative', JSON.stringify({
+    avatar: { id: avatar.id, hair: 'wave', outfit: 'cobalt' },
+    songId: song.id, motionId: motion.id, stage: { source: 'listing', id: listingId },
+  }))
+  const registered = await call(uploads, 'POST', b, prepared)
+  assert.equal(registered.status, 201, await registered.clone().text())
+  const registration = await registered.json()
+  assert.equal(registration.avatar.identityRef, avatar.identityRef)
+  assert.equal(registration.avatar.outfit, 'cobalt')
+  assert.equal(registration.trackProvider, 'suno-mock')
+  assert.equal(registration.stage.title, 'Community Garden')
+  assert.equal((await call(uploads, 'POST', b, prepared)).status, 201)
+  const afterRegister = await (await call(store, 'GET', b)).json()
+  assert.equal(afterRegister.listings.find((item: { id: string }) => item.id === listingId).license.remaining, 1)
+  const restyled = await (await call(creative + '/avatars/style', 'POST', b, JSON.stringify({
+    id: avatar.id, hair: 'straight', outfit: 'rose',
+  }))).json()
+  assert.equal(restyled.identityRef, avatar.identityRef)
+  assert.equal(restyled.hair, 'straight')
+  const laterLibrary = await (await call(creative, 'GET', b)).json()
+  assert.equal(laterLibrary.avatars[0].id, avatar.id)
+  const ownerId = (await (await call('/api/v1/account', 'GET', a)).json()).account.id
+  const oldId = `studio-${randomUUID()}`
+  db.prepare('UPDATE studio_performances SET owner_id = ? WHERE id = ?').run(oldId, aId)
+  const oldToken = issueSession(db, { userId: oldId, role: 'viewer' }, now)
+  const imported = await call('/api/v1/account/import-studio', 'POST', a, JSON.stringify({ token: oldToken }))
+  assert.equal(imported.status, 200)
+  assert.equal((await imported.json()).moved, 1)
+  assert.equal(db.prepare('SELECT owner_id FROM studio_performances WHERE id = ?').get(aId)?.owner_id, ownerId)
+  assert.equal((await call('/api/v1/account/import-studio', 'POST', b, JSON.stringify({ token: oldToken }))).status, 404)
+  const otherDevice = await (await call(uploads, 'GET', creatorOtherDevice)).json()
+  assert.equal(otherDevice[0].id, aId)
+  assert.equal((await call(`${uploads}/${aId}/image`)).status, 404)
+  const ownerImage = await call(`${uploads}/${aId}/image`, 'GET', creatorOtherDevice)
+  assert.equal(ownerImage.status, 200)
+  assert.equal(ownerImage.headers.get('content-type'), 'image/jpeg')
+  assert.equal((await call(`${uploads}/${aId}/enter`, 'POST', b)).status, 404)
+  const unverifiedEntry = await call(`${uploads}/${aId}/enter`, 'POST', a)
+  assert.equal(unverifiedEntry.status, 403)
+  assert.equal((await unverifiedEntry.json()).code, 'ACCOUNT_EMAIL_UNVERIFIED')
+  await verify('creator-a@example.test')
+  const queuedId = randomUUID()
+  assert.equal((await call(uploads, 'POST', a, toForm(queuedId, 'Temporary Entry', 280))).status, 201)
+  const temporary = await (await call(`${uploads}/${queuedId}/enter`, 'POST', a)).json()
+  assert.equal(temporary.status, 'WAITING')
+  assert.equal((await call(`${uploads}/${queuedId}`, 'DELETE', b)).status, 404)
+  const dropped = await call(`${uploads}/${queuedId}`, 'DELETE', a)
+  assert.equal(dropped.status, 200)
+  assert.deepEqual(await dropped.json(), { retained: false })
+  assert.equal((await call(`${uploads}/${queuedId}/audio`, 'GET', a)).status, 404)
+  assert.equal((await call(uploads, 'POST', a, toForm(queuedId, 'Temporary Entry', 280))).status, 409)
+  const waiting = await (await call(`${uploads}/${aId}/enter`, 'POST', a)).json()
+  assert.equal(waiting.status, 'WAITING')
+  assert.equal((await call(`${uploads}/${aId}/image`)).status, 404)
+  const paired = await (await call(`${uploads}/${bId}/enter`, 'POST', b)).json()
+  assert.equal(paired.status, 'MATCHED')
+  const id = paired.matchId
+  const room = `${studio}/contests/${id}`
+  const current = await (await call(room)).json()
+  assert.equal(current.match.state, 'PERFORMING')
+  assert.equal(current.match.judging.source, 'ai')
+  assert.equal(current.match.judging.assessments, undefined)
+  assert.deepEqual(current.performances.map((entry: { id: string }) => entry.id), [aId, bId])
+  const playback = await call(`${uploads}/${bId}/audio`)
+  assert.equal(playback.headers.get('content-type'), 'audio/mpeg')
+  assert.equal(current.performances[1].avatar.outfit, 'cobalt')
+  assert.equal(current.performances[1].motion.style, 'pulse')
+  assert.equal(current.performances[1].stage.id, listingId)
+  assert.ok((await playback.arrayBuffer()).byteLength > 1000)
+  const inputs = `/api/v1/matches/${id}/ballots`
+  assert.equal((await call(inputs, 'POST', voter, '{"slot":2}')).status, 403)
+  now = Date.parse(current.opensAt)
+  const unverifiedVote = await call(inputs, 'POST', voter, '{"slot":2}')
+  assert.equal(unverifiedVote.status, 403)
+  assert.equal((await unverifiedVote.json()).code, 'ACCOUNT_EMAIL_UNVERIFIED')
+  await verify('voter@example.test')
+  assert.equal((await call(inputs, 'POST', a, '{"slot":2}')).status, 403)
+  assert.equal((await call(inputs, 'POST', voter, '{"slot":2}')).status, 201)
+  assert.equal((await call(inputs, 'POST', voterOtherDevice, '{"slot":2}')).status, 200)
+  assert.equal((await call(inputs, 'POST', voterOtherDevice, '{"slot":1}')).status, 409)
+  assert.equal((await call(inputs, 'POST', undefined, '{"slot":1}')).status, 401)
+  const logout = await call('/api/v1/account/logout', 'POST', voter)
+  assert.equal(logout.status, 200)
+  assert.equal((await call(inputs + '/me', 'GET', voter)).status, 401)
+  assert.equal((await (await call(inputs + '/me', 'GET', voterOtherDevice)).json()).ballot.slot, 2)
+  now += 300_001
+  const final = await (await call(room)).json()
+  assert.equal(final.match.state, 'FINAL')
+  assert.equal(final.match.result.totalVotes, 1)
+  const history = await (await call(uploads, 'GET', creatorOtherDevice)).json()
+  assert.equal(history[0].outcome, 'LOSS')
+  assert.equal(history[0].matchId, id)
+  assert.equal(final.match.result.judging.rubricVersion, 'studio-audio-rubric-v1')
+  assert.equal(final.match.result.judging.assessments[0].criteria.length, 3)
+  assert.equal(final.match.result.slots[1].breakdown.audienceContributionBps, 5000)
+  const html = await (await call(`/matches/${id}`)).text()
+  assert.match(html, /멜로디 선명도/)
+  assert.match(html, /득표율 100% × 50%/)
+  const kept = await call(`${uploads}/${bId}`, 'DELETE', b)
+  assert.deepEqual(await kept.json(), { retained: true })
+  assert.deepEqual(await (await call(uploads, 'GET', b)).json(), [])
+  assert.equal((await call(`${uploads}/${bId}/image`)).status, 200)
+  const archive = await (await call(room, 'GET', b)).json()
+  assert.equal(archive.viewerIsParticipant, true)
+  assert.equal(archive.match.result.totalVotes, 1)
+  assert.equal(archive.performances[1].stage.title, 'Community Garden')
+})

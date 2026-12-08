@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#100d18">
+  <title>계정 · ALTER STAGE</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/account.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/" aria-label="ALTER STAGE 홈"><span class="brand-mark" aria-hidden="true">◈</span> ALTER<span>STAGE</span></a>
+    <a class="button small outline" href="/studio">스튜디오</a>
+  </div>
+</header>
+<main class="shell account-shell">
+  <section class="panel creator-panel account-panel" aria-labelledby="account-title">
+    <h1 id="account-title">계정</h1>
+    <p class="muted" id="account-detail"></p>
+    <div id="account-guest" hidden>
+      <form class="stack-form creator-form" id="account-form">
+        <label for="email" id="email-label">이메일</label>
+        <input id="email" name="email" type="email" autocomplete="username" maxlength="254" required>
+        <label for="password" id="password-label">비밀번호</label>
+        <input id="password" name="password" type="password" maxlength="128" required>
+        <label for="password-confirm" id="password-confirm-label" hidden>새 비밀번호 확인</label>
+        <input id="password-confirm" name="confirmation" type="password" maxlength="128" autocomplete="new-password" hidden>
+        <small id="password-hint" hidden>10자 이상 입력해 주세요.</small>
+        <button class="button primary" type="submit" id="account-submit">로그인</button>
+      </form>
+      <div class="actions hint">
+        <a class="result-link" href="/account?mode=register" id="account-switch">회원가입</a>
+        <a class="result-link" href="/account?mode=forgot" id="account-forgot">비밀번호를 잊으셨나요?</a>
+      </div>
+    </div>
+    <div class="actions hint" id="account-link-actions" hidden>
+      <button class="button primary" type="button" id="account-verify">이메일 인증하기</button>
+      <a class="button outline" href="/account" id="account-return">로그인으로 이동</a>
+    </div>
+    <div id="member-verification" class="account-verification hint" hidden>
+      <strong>이메일 인증 필요</strong>
+      <p class="muted" id="verification-copy">출전하고 투표하려면 인증 메일의 링크를 열어 주세요.</p>
+      <button class="button outline small" type="button" id="resend-verification">인증 메일 다시 보내기</button>
+      <button class="text-button" type="button" id="refresh-verification">인증 상태 확인</button>
+    </div>
+    <div class="actions hint" id="account-member" hidden>
+      <a class="button primary" href="/studio" id="account-continue">스튜디오로 이동</a>
+      <button class="button outline" type="button" id="account-logout">로그아웃</button>
+    </div>
+    <p class="status-line" role="status" id="account-status"></p>
+  </section>
+</main>
+</body>
+</html>

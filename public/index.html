@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#100d18">
+  <title>ALTER STAGE — AI 음악 경연</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/" aria-label="ALTER STAGE 홈"><span class="brand-mark" aria-hidden="true">◈</span> ALTER<span>STAGE</span></a>
+    <nav class="desktop-nav" aria-label="메인 메뉴">
+      <a href="#home" class="current">홈</a><a href="#events">경연</a><a href="/studio">스튜디오</a><a href="#fans">팬덤</a>
+    </nav>
+    <div class="account-actions"><a class="button small outline" href="/studio">✧ <span>아티스트 만들기</span></a><a class="button small outline" href="/account" id="home-account">로그인</a></div>
+  </div>
+</header>
+<main class="shell" id="home">
+  <div class="arena-layout">
+    <section class="arena" aria-labelledby="arena-title">
+      <div class="stage-art" aria-hidden="true"></div>
+      <div class="stage-top"><span class="tag"><i></i> 데모 무대</span><span class="stage-host">AI 사회자 · LUMI</span></div>
+      <div class="stage-content">
+        <p class="kicker">ALTER STAGE ARENA</p>
+        <h1 id="arena-title">AI 음악 경연</h1>
+        <div class="showdown"><span>AURORA</span><b>VS</b><span>NOVA</span></div>
+        <p class="stage-detail">두 아티스트의 한 무대, 팬의 한 표.</p>
+        <div class="actions">
+          <button class="button primary" type="button" data-open="watch">▶ &nbsp; 무대 보기</button>
+          <button class="button glass" type="button" data-open="bracket">대진표 &nbsp; ↗</button>
+        </div>
+      </div>
+    </section>
+    <aside class="support panel" aria-labelledby="support-title">
+      <div class="section-head"><h2 id="support-title">팬 응원</h2><span class="accent" aria-hidden="true">♡</span></div>
+      <p class="muted">응원과 별점은 공식 투표와 별개입니다.</p>
+      <div class="support-artists" id="support-artists" role="group" aria-label="응원할 아티스트">
+        <button class="artist-choice aurora" type="button" data-artist="Aurora" aria-pressed="true"><span class="monogram" aria-hidden="true">A</span><span>Aurora</span></button>
+        <button class="artist-choice nova" type="button" data-artist="Nova" aria-pressed="false"><span class="monogram" aria-hidden="true">N</span><span>Nova</span></button>
+      </div>
+      <div class="support-actions">
+        <button class="button support-button" type="button" id="cheer">♡ &nbsp; 응원하기</button>
+        <button class="button support-button" type="button" data-open="gift">◇ &nbsp; 토큰 체험</button>
+      </div>
+      <div class="rating-row"><span>별점</span><div id="stars" role="group" aria-label="별점 주기">
+        <button type="button" data-rating="1" aria-label="별 1개" aria-pressed="false">★</button><button type="button" data-rating="2" aria-label="별 2개" aria-pressed="false">★</button><button type="button" data-rating="3" aria-label="별 3개" aria-pressed="false">★</button><button type="button" data-rating="4" aria-label="별 4개" aria-pressed="false">★</button><button type="button" data-rating="5" aria-label="별 5개" aria-pressed="false">★</button>
+      </div></div>
+      <p id="support-status" class="status-line" role="status"></p>
+    </aside>
+  </div>
+
+  <div class="below-layout">
+    <section id="events" aria-labelledby="events-title">
+      <div class="section-head"><h2 id="events-title">경연 일정</h2><a class="text-button" href="/studio#contests">사용자 경연 →</a></div>
+      <div class="event-grid">
+        <button type="button" class="event-card daily" data-event="daily"><span class="event-icon" aria-hidden="true">✦</span><strong>데일리 경연</strong><span>매일 · 장르별 대결</span><span class="event-arrow" aria-hidden="true">↗</span></button>
+        <button type="button" class="event-card live" data-event="live"><span class="event-icon" aria-hidden="true">◉</span><strong>라이브 이벤트</strong><span>특별 무대 · 팬 참여</span><span class="event-arrow" aria-hidden="true">↗</span></button>
+        <button type="button" class="event-card allstar" data-event="allstar"><span class="event-icon" aria-hidden="true">♢</span><strong>올스타 대전</strong><span>시즌 결승 · 토너먼트</span><span class="event-arrow" aria-hidden="true">↗</span></button>
+      </div>
+    </section>
+    <section class="panel fan-panel" id="fans" aria-labelledby="fans-title">
+      <div class="section-head"><h2 id="fans-title">팬 게시판</h2><button class="text-button" type="button" data-open="board">자세히 →</button></div>
+      <ul id="fan-preview" class="fan-preview"></ul>
+    </section>
+  </div>
+
+  <section id="studio" class="studio panel" aria-labelledby="studio-title">
+    <div class="section-head"><h2 id="studio-title">아티스트 스튜디오</h2><a class="text-button" href="/studio">내 공연 등록 →</a></div>
+    <div class="studio-grid">
+      <a class="button outline" href="/studio?tool=avatars#creative-workbench">✦ &nbsp; 아바타 꾸미기</a>
+      <a class="button outline" href="/studio?tool=music#creative-workbench">♫ &nbsp; AI 노래 만들기</a>
+      <a class="button outline" href="/studio?tool=motion#creative-workbench">◇ &nbsp; 안무 추천</a>
+    </div>
+  </section>
+  <footer><span>ALTER STAGE</span><span>개발용 프로토타입</span></footer>
+</main>
+<nav class="bottom-nav" aria-label="모바일 메뉴"><a href="#home">⌂<span>홈</span></a><a href="#events">◉<span>경연</span></a><a href="/studio">✧<span>만들기</span></a><a href="#fans">♡<span>팬덤</span></a><button type="button" data-open="profile">◎<span>마이</span></button></nav>
+
+<dialog id="modal" aria-labelledby="dialog-title">
+  <div class="dialog-top"><h2 id="dialog-title"></h2><form method="dialog"><button class="close" aria-label="닫기">×</button></form></div>
+  <div id="dialog-body"></div>
+</dialog>
+<template id="watch">
+  <section class="broadcast" aria-label="시연 방송" hidden>
+    <div class="broadcast-scene" data-scene="host" role="img" aria-label="실사 스타일 2D 아바타 경연 무대">
+      <div class="broadcast-fallback" aria-hidden="true"><span></span></div>
+      <div class="broadcast-scene-label"><b data-speaker>LUMI</b><span data-scene-title>아티스트 소개</span></div>
+    </div>
+    <p class="broadcast-caption" data-caption></p>
+    <div class="broadcast-controls">
+      <button class="button outline small" type="button" data-play>공연 재생</button>
+      <button class="button outline small" type="button" data-mute aria-pressed="false">음소거</button>
+      <progress aria-label="공연 재생 진행률" value="0" max="1"></progress>
+      <time data-elapsed>0:00</time>
+    </div>
+    <audio src="/assets/show.mp3" preload="metadata"></audio>
+  </section>
+  <div class="match-area" id="match-area" aria-live="polite"></div>
+</template>
+<template id="gift">
+  <p class="muted">이 브라우저에만 기록되는 체험 토큰입니다. 결제나 공식 점수에 연결되지 않습니다.</p>
+  <p id="gift-balance"></p>
+  <button class="button primary" type="button" id="send-gift">토큰 1개 보내기</button>
+  <p class="status-line" role="status" id="gift-status"></p>
+</template>
+<template id="board">
+  <ul class="board-list" id="board-list"></ul>
+  <form class="stack-form" id="post-form">
+    <label for="post-title">팬 메시지</label>
+    <input id="post-title" name="message" maxlength="100" placeholder="응원하고 싶은 아티스트에게 한마디" required>
+    <button class="button primary" type="submit">이 브라우저에 저장</button>
+  </form>
+</template>
+</body>
+</html>

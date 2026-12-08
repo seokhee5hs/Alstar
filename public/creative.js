@@ -1,0 +1,283 @@
+import { mountStages } from './stages.js'
+
+const base = '/api/v1/studio/creative'
+const hairLabels = { straight: '스트레이트', swept: '올림·올백', wave: '웨이브' }
+const outfitLabels = { noir: '누아르', rose: '로즈', cobalt: '코발트' }
+const motionLabels = { sway: '좌우 스텝', pulse: '박자 강조', glide: '무대 글라이드' }
+const el = id => document.getElementById(id)
+const portrait = (identity, { hair, outfit }) => `/assets/avatars/${identity}-${hair}-${outfit}.webp`
+const songAudio = id => `${base}/music/${encodeURIComponent(id)}/audio`
+
+export function animatePortrait(image, motion, loop = true) {
+  if (!image?.animate || !motion || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const frames = motion.keyframes.map(frame => ({
+    transform: `translate(${frame.x}%, ${frame.y}%) scale(${frame.scale})`,
+  }))
+  return image.animate(frames, {
+    duration: motion.periodMs, easing: 'ease-in-out', iterations: loop ? Infinity : 2,
+  })
+}
+
+export async function mountCreative({ request, selectAsset, setTrackOptions }) {
+  const panel = el('creative-workbench')
+  panel.hidden = false
+  const status = el('creative-status')
+  const batchForm = el('avatar-pick')
+  const avatarForm = el('avatar-style')
+  const selections = { avatar: '', music: '', motion: '' }
+  let library = await request(base)
+  let batch = library.lastBatch
+  let batchSaved = library.lastBatchSaved
+  let avatarPhoto
+  let motionPreview
+  let currentTab
+
+  function chooseTab(tab) {
+    for (const button of panel.querySelectorAll('[data-creative-tab]')) {
+      const active = button.dataset.creativeTab === tab
+      button.setAttribute('aria-pressed', String(active))
+      el(`creative-${button.dataset.creativeTab}`).hidden = !active
+    }
+    if (currentTab === 'motion' && currentTab !== tab) motionPreview?.cancel()
+    currentTab = tab
+  }
+  for (const button of panel.querySelectorAll('[data-creative-tab]')) {
+    button.addEventListener('click', () => chooseTab(button.dataset.creativeTab))
+  }
+  const requestedTab = new URLSearchParams(location.search).get('tool')
+  chooseTab(['avatars', 'music', 'motion', 'stage'].includes(requestedTab) ? requestedTab : 'avatars')
+  for (const jump of document.querySelectorAll('[data-creative-jump]')) {
+    jump.addEventListener('click', () => {
+      chooseTab(jump.dataset.creativeJump)
+      panel.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    })
+  }
+  function updateTokens(tokens) {
+    library.tokens = tokens
+    updateBalance()
+  }
+
+  function updateBalance() {
+    el('creative-balance').textContent = `기본 토큰 ${library.tokens}개`
+    el('avatar-generate').querySelector('button').disabled = library.tokens < library.avatarCost
+  }
+
+  function avatarCard(candidate, index) {
+    const label = document.createElement('label')
+    label.className = 'avatar-option'
+    const image = new Image()
+    image.src = portrait(candidate.identityRef, candidate.style)
+    image.alt = `아바타 시안 ${index + 1}`
+    const choice = document.createElement('input')
+    choice.type = 'radio'
+    choice.name = 'candidate'
+    choice.value = index
+    choice.checked = index === 0
+    const info = document.createElement('span')
+    info.textContent = `시안 ${index + 1}`
+    label.append(image, choice, info)
+    return label
+  }
+
+  function drawBatch() {
+    batchForm.hidden = !batch || batchSaved
+    el('avatar-candidates').replaceChildren(...(batch?.candidates ?? []).map(avatarCard))
+  }
+
+  function options(select, list, label, selected) {
+    select.replaceChildren(...list.map(item => new Option(label(item), item.id)))
+    if (list.some(item => item.id === selected)) select.value = selected
+    return select.value
+  }
+
+  function selectedAvatar() {
+    const id = avatarForm.elements.id.value
+    return library.avatars.find(item => item.id === id)
+  }
+
+  function currentLook() {
+    return { hair: avatarForm.elements.hair.value, outfit: avatarForm.elements.outfit.value }
+  }
+
+  function drawLook() {
+    const avatar = selectedAvatar()
+    if (!avatar) return
+    const url = portrait(avatar.identityRef, currentLook())
+    el('avatar-style-preview').src = url
+    el('avatar-style-preview').alt = `${avatar.name} · ${hairLabels[currentLook().hair]} · ${outfitLabels[currentLook().outfit]} 재킷`
+  }
+
+  function pickSavedAvatar() {
+    const avatar = selectedAvatar()
+    if (!avatar) return
+    selections.avatar = avatar.id
+    avatarForm.elements.hair.value = avatar.hair
+    avatarForm.elements.outfit.value = avatar.outfit
+    drawLook()
+  }
+
+  function syncAudio() {
+    selections.music = el('saved-music').value
+    if (!selections.music) return
+    const preview = el('generated-audio')
+    const url = songAudio(selections.music)
+    if (preview.getAttribute('src') !== url) preview.src = url
+    const song = library.songs.find(item => item.id === selections.music)
+    if (song) el('motion-generate').elements.bpm.value = song.bpm
+  }
+
+  function drawLibrary() {
+    updateBalance()
+    el('avatar-empty').hidden = library.avatars.length > 0
+    avatarForm.hidden = library.avatars.length === 0
+    el('music-library').hidden = library.songs.length === 0
+    el('motion-library').hidden = library.motions.length === 0
+    options(el('saved-avatar'), library.avatars, item => item.name, selections.avatar)
+    pickSavedAvatar()
+    options(el('saved-music'), library.songs, song => `${song.title} · ${song.genre} · ${song.bpm} BPM`, selections.music)
+    syncAudio()
+    setTrackOptions(library.songs)
+    selections.motion = options(el('saved-motion'), library.motions,
+      motion => `${motionLabels[motion.style]} · ${motion.bpm} BPM`, selections.motion)
+  }
+
+  async function refresh() {
+    library = await request(base)
+    drawLibrary()
+  }
+
+  function post(path, body) {
+    return request(base + path, { method: 'POST', body })
+  }
+
+  function formAction(form, handler) {
+    const submit = form.querySelector('button[type=submit]')
+    let requestId
+    form.addEventListener('input', () => { requestId = undefined })
+    form.addEventListener('submit', async event => {
+      event.preventDefault()
+      if (submit.disabled) return
+      submit.disabled = true
+      status.textContent = ''
+      requestId ??= crypto.randomUUID()
+      const claimed = requestId
+      try {
+        await handler(Object.fromEntries(new FormData(form)), claimed)
+        if (requestId === claimed) requestId = undefined
+      } catch (error) {
+        status.textContent = error.message
+      } finally {
+        submit.disabled = false
+        updateBalance()
+      }
+    })
+  }
+
+  formAction(el('avatar-generate'), async ({ prompt }, id) => {
+    const result = await post('/avatars/generate', { id, prompt })
+    batch = result.batch
+    batchSaved = false
+    library.tokens = result.tokens
+    drawBatch()
+    status.textContent = '시안 3개를 준비했습니다. 사용할 아바타를 선택해 저장하세요.'
+  })
+
+  formAction(batchForm, async ({ name, candidate }) => {
+    if (!batch) return
+    const avatar = await post('/avatars/save', { jobId: batch.id, name, candidate: Number(candidate) })
+    selections.avatar = avatar.id
+    batchSaved = true
+    drawBatch()
+    await refresh()
+    status.textContent = `${avatar.name}의 얼굴과 스타일을 보관함에 저장했습니다.`
+  })
+
+  el('saved-avatar').addEventListener('change', pickSavedAvatar)
+  for (const item of ['avatar-hair', 'avatar-outfit']) el(item).addEventListener('change', drawLook)
+  formAction(avatarForm, async ({ id, hair, outfit }) => {
+    await post('/avatars/style', { id, hair, outfit })
+    await refresh()
+    status.textContent = '같은 얼굴에 의상과 헤어를 적용해 저장했습니다.'
+  })
+
+  el('use-avatar').addEventListener('click', async () => {
+    const avatar = selectedAvatar()
+    if (!avatar) return
+    try {
+      const style = currentLook()
+      const url = portrait(avatar.identityRef, style)
+      avatarPhoto = url
+      const image = await request(url, { media: true })
+      selectAsset('avatar', { ...avatar, ...style }, image)
+      el('motion-demo-avatar').src = avatarPhoto
+      status.textContent = `${avatar.name} 아바타를 공연에 연결했습니다.`
+    } catch (error) {
+      status.textContent = error.message
+    }
+  })
+
+  async function useSong(song) {
+    if (!song) return
+    const audio = await request(songAudio(song.id), { media: true })
+    selectAsset('song', song, audio)
+    status.textContent = `「${song.title}」 음원을 공연에 연결했습니다.`
+  }
+
+  formAction(el('music-generate'), async ({ title, prompt, genre, bpm, seconds }, id) => {
+    const song = await post('/music', { id, title, prompt, genre, bpm: Number(bpm), seconds: Number(seconds) })
+    selections.music = song.id
+    library.songs = [song, ...library.songs.filter(track => track.id !== song.id)]
+    drawLibrary()
+    try {
+      await useSong(song)
+      status.textContent = `「${song.title}」 모의 음원을 만들고 현재 공연에 자동 적용했습니다.`
+    } catch (error) {
+      status.textContent = `음원은 보관함에 저장됐습니다. 적용을 다시 시도해 주세요. ${error.message}`
+    }
+  })
+  el('saved-music').addEventListener('change', syncAudio)
+  el('use-music').addEventListener('click', async () => {
+    try {
+      await useSong(library.songs.find(item => item.id === selections.music))
+    } catch (error) {
+      status.textContent = error.message
+    }
+  })
+  el('draft-song').addEventListener('change', async event => {
+    const selected = event.target.value
+    if (!selected) return
+    try {
+      await useSong(library.songs.find(item => item.id === selected))
+    } catch (error) {
+      status.textContent = error.message
+    }
+  })
+
+  formAction(el('motion-generate'), async ({ prompt, style, bpm }, id) => {
+    const motion = await post('/motion', { id, prompt, style, bpm: Number(bpm) })
+    selections.motion = motion.id
+    await refresh()
+    status.textContent = `${motionLabels[motion.style]} · ${motion.bpm} BPM 안무를 저장했습니다.`
+  })
+
+  el('saved-motion').addEventListener('change', event => { selections.motion = event.target.value })
+  el('play-motion').addEventListener('click', () => {
+    const motion = library.motions.find(item => item.id === selections.motion)
+    motionPreview?.cancel()
+    motionPreview = animatePortrait(el('motion-demo-avatar'), motion, false)
+    if (!motionPreview) status.textContent = '기기의 동작 줄이기 설정으로 정지 이미지가 표시됩니다.'
+  })
+  el('use-motion').addEventListener('click', () => {
+    const motion = library.motions.find(item => item.id === selections.motion)
+    if (!motion) return
+    selectAsset('motion', motion)
+    status.textContent = '안무를 공연에 연결했습니다.'
+  })
+
+  drawBatch()
+  drawLibrary()
+  const stages = await mountStages({ request, selectAsset, updateTokens, status }).catch(error => {
+    status.textContent = error.message
+  })
+  return { refreshStages: stages?.refresh, clearStage: stages?.clear }
+}
