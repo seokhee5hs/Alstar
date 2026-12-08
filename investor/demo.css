@@ -1,0 +1,39 @@
+.investor-page { background: #100c18; color: #f4eefa; }
+.investor-page [hidden] { display: none; }
+.investor-header, .investor-page main, .investor-footer { width: min(1100px, 100% - 40px); margin-inline: auto; }
+.investor-header { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 22px 0; border-bottom: 1px solid #392b48; }
+.investor-brand { color: white; font-size: 17px; font-weight: 900; letter-spacing: .12em; }
+.investor-brand span, .investor-title > p:first-child { color: #ecc0ff; }
+.investor-header nav { display: flex; gap: clamp(12px, 3vw, 24px); font-size: .875rem; }
+.investor-header a:hover { text-decoration: underline; }
+.investor-title { padding: clamp(30px, 6vw, 64px) 0 22px; }
+.investor-title h1 { font-size: clamp(2.75rem, 8vw, 6.25rem); line-height: .95; letter-spacing: -.065em; margin: 8px 0 18px; }
+.investor-title h1 span { color: #bc91de; font-size: .48em; padding: 0 .1em; letter-spacing: -.04em; }
+.investor-title p, .investor-section > p { color: #cfc0dd; }
+.investor-watch { border: 1px solid #514066; border-radius: 18px; padding: clamp(10px, 2vw, 20px); background: #1a1325; }
+.investor-watch .broadcast { margin: 0; }
+.investor-watch .broadcast-scene { aspect-ratio: 16 / 9; min-height: 0; max-height: 68dvh; }
+.investor-watch .broadcast-caption { min-height: 2.9em; margin-block: 10px; }
+.investor-rule { display: flex; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; border-top: 1px solid #473756; margin-top: 14px; padding-top: 13px; color: #d9c8e6; font-size: .875rem; }
+#demo-status { color: #f3cbff; margin-top: 10px; }
+.investor-section { margin-top: 42px; }
+.investor-section h2 { font-size: clamp(1.5rem, 3.5vw, 2.4rem); margin-bottom: 6px; }
+.investor-section p { line-height: 1.6; }
+.result-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.investor-scores, .investor-audience { display: grid; gap: 12px; margin-top: 14px; }
+.investor-scores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.score-card { border: 1px solid #624d7a; border-radius: 13px; background: #1b1428; padding: 18px; }
+.score-card h3 { font-size: 1.25rem; }
+.score-card > strong { display: block; color: #efc0ff; font-size: 2.75rem; line-height: 1.2; margin: 4px 0 12px; }
+.score-card summary { cursor: pointer; margin: 12px 0 4px; }
+.score-card li + li { margin-top: 7px; }
+.investor-audience { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.investor-audience figure { margin: 0; border: 1px solid #49365b; border-radius: 10px; overflow: hidden; background: #21172d; }
+.investor-audience figcaption { padding: 8px 12px; }
+.investor-footer { margin-top: 40px; padding: 18px 0 24px; color: #cfb9dd; border-top: 1px solid #392b48; }
+@media (max-width: 560px) {
+  .investor-header, .investor-page main, .investor-footer { width: calc(100% - 24px); }
+  .investor-scores { grid-template-columns: 1fr; }
+  .investor-audience { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .investor-watch .broadcast-controls { flex-wrap: wrap; }
+}

@@ -100,6 +100,23 @@ def estimate_tempo(raw):
     return round(60 * frame_rate / lags[best])
 
 
+def estimate_chorus(raw, duration_ms):
+    frame_size = SAMPLE_RATE // 10
+    frames = raw[:len(raw) // frame_size * frame_size].reshape(-1, frame_size)
+    energy = np.mean(frames * frames, axis=1)
+    window = 10
+    sustained = np.convolve(energy, np.ones(window) / window, mode="valid")
+    start = max(window, round(duration_ms * .36 / 100))
+    end = min(len(sustained), round(duration_ms * .65 / 100) + 1)
+    if end <= start:
+        return None
+    lift = sustained[start:end] - sustained[start - window:end - window]
+    best = int(np.argmax(lift))
+    if lift[best] < max(float(sustained.max()) * .15, 1e-5):
+        return None
+    return (start + best) * 100
+
+
 def analyze(model, raw):
     frames = sliding_window_view(np.pad(raw, (512, 512)), 1024)[::HOP][:-1]
     centered = frames - frames.mean(axis=1, keepdims=True)
@@ -141,6 +158,7 @@ def main(directory):
     print(json.dumps({
         "durationMs": duration_ms,
         "estimatedBpm": estimate_tempo(raw),
+        "chorusAtMs": estimate_chorus(raw, duration_ms),
         "modelSha256": WEIGHTS_SHA256,
         "audioSha256": digest(directory / "recording.mp3"),
         "criteria": criteria,

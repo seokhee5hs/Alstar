@@ -307,7 +307,7 @@ async function showStudio(practiceEnabled) {
       if (revision === previewRevision) {
         setPreview(photo, recording, performance.title, performance.artist, performance.motion, performance.stage, {
           seed: performance.id, durationMs: performance.durationMs, genre: performance.musicGenre,
-          bpm: performance.musicBpm ?? performance.motion?.bpm, outfit: performance.avatar?.outfit,
+          bpm: performance.musicBpm ?? performance.motion?.bpm, outfit: performance.avatar?.outfit, chorusAtMs: performance.chorusAtMs,
         })
         savedPreviewId = performance.id
       }
@@ -778,6 +778,7 @@ async function showArena() {
       player.setCamera({
         seed: payload.match.id, durationMs: performance.durationMs, genre: performance.musicGenre,
         bpm: performance.musicBpm ?? performance.motion?.bpm, motion: performance.motion?.style, outfit: performance.avatar?.outfit,
+        chorusAtMs: performance.chorusAtMs, inserts: true,
       })
       player.setPortrait(mediaUrl(performance.id, 'image'))
       audio.addEventListener('ended', () => {

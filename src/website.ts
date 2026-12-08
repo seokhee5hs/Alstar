@@ -9,6 +9,8 @@ const assets = new Map<string, [name: string, type: string]>([
   ['/studio', ['studio.html', 'text/html; charset=utf-8']],
   ['/stage-lobby', ['studio.html', 'text/html; charset=utf-8']],
   ['/assets/camera-director.js', ['camera-director.js', 'text/javascript; charset=utf-8']],
+  ['/assets/stage-production.js', ['stage-production.js', 'text/javascript; charset=utf-8']],
+  ['/assets/audience-reactions.webp', ['audience-reactions.webp', 'image/webp']],
   ['/assets/performance-player.js', ['performance-player.js', 'text/javascript; charset=utf-8']],
   ['/assets/stages.js', ['stages.js', 'text/javascript; charset=utf-8']],
   ['/assets/creative.js', ['creative.js', 'text/javascript; charset=utf-8']],

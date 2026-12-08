@@ -1,15 +1,16 @@
 import { cameraAt, planCamera } from './camera-director.js'
+import { mountStageProduction } from './stage-production.js'
 
 let showPromise
 let mouthPromise
 
 function loadMouth() {
-  mouthPromise ??= fetch('/assets/mouth.json').then(response => response.ok ? response.json() : [])
+  mouthPromise ??= fetch(new URL('./mouth.json', import.meta.url)).then(response => response.ok ? response.json() : [])
     .catch(() => [])
   return mouthPromise
 }
 function loadShow() {
-  showPromise ??= fetch('/assets/show.json').then(response => {
+  showPromise ??= fetch(new URL('./show.json', import.meta.url)).then(response => {
     if (!response.ok) throw new Error('공연 정보를 읽지 못했습니다.')
     return response.json()
   }).catch(error => {
@@ -34,8 +35,9 @@ export async function mountBroadcast(stage, options) {
   const aborter = new AbortController()
   const eventOptions = { signal: aborter.signal }
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
-  const cameraPlans = show.cues.map((cue, index) => cue.scene === 'host' ? [] :
-    planCamera('featured-show', (show.cues[index + 1]?.at ?? show.durationMs) - cue.at))
+  const drawProduction = mountStageProduction(viewport)
+  const sceneDurations = show.cues.map((cue, index) => (show.cues[index + 1]?.at ?? show.durationMs) - cue.at)
+  const cameraPlans = show.cues.map((cue, index) => cue.scene === 'host' ? [] : planCamera('featured-show', sceneDurations[index]))
   let arena
   let frame
   let latestCue
@@ -65,6 +67,8 @@ export async function mountBroadcast(stage, options) {
     const live = !audio.paused && !audio.ended
     viewport.classList.toggle('playing', live)
     const framing = cameraAt(cameraPlans[cueIndex], time * 1000 - cue.at, cue, reducedMotion.matches)
+    drawProduction({ ...cue, positionMs: time * 1000 - cue.at, durationMs: sceneDurations[cueIndex],
+      angle: framing.angle, inserts: cue.scene !== 'host' })
     if (viewport.dataset.cameraAngle !== framing.angle) {
       viewport.dataset.cameraAngle = framing.angle
       cameraLabel.textContent = `자동 카메라 · ${framing.label}`

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ALTER STAGE의 두 아바타 경연, 자동 카메라와 조명, 가상 관객 투표를 체험하는 공개 시연입니다.">
+  <meta name="color-scheme" content="dark">
+  <title>ALTER STAGE · 투자자 공개 시연</title>
+  <link rel="stylesheet" href="../public/styles.css">
+  <link rel="stylesheet" href="./demo.css">
+  <script type="module" src="./demo.js"></script>
+</head>
+<body class="investor-page">
+  <header class="investor-header">
+    <a class="investor-brand" href="./">ALTER <span>STAGE</span></a>
+    <nav aria-label="시연 메뉴"><a href="#watch">경연 보기</a><a href="#audience-gallery">관객 인서트</a></nav>
+  </header>
+  <main>
+    <div class="investor-title">
+      <p>투자자 공개 시연</p>
+      <h1>Aurora <span>vs</span> Nova</h1>
+      <p>두 AI 아바타가 겨루는 음악 경연을 31초 동안 감상하세요.</p>
+    </div>
+    <section id="watch" class="investor-watch" aria-label="샘플 경연">
+      <div class="broadcast" aria-label="시연 방송">
+        <div class="broadcast-scene" data-scene="host" aria-label="아바타 경연 무대">
+          <div class="broadcast-fallback" aria-hidden="true"><span></span></div>
+          <div class="broadcast-scene-label"><b data-speaker>LUMI</b><span data-scene-title>아티스트 소개</span></div>
+          <span class="broadcast-camera-label" data-camera></span>
+        </div>
+        <p class="broadcast-caption" data-caption></p>
+        <div class="broadcast-controls">
+          <button class="button primary" data-play type="button" disabled>공연 재생</button>
+          <button class="button outline small" data-mute type="button" aria-pressed="false">음소거</button>
+          <progress aria-label="공연 재생 진행률" value="0" max="1"></progress>
+          <time data-elapsed>0:00</time>
+        </div>
+        <audio src="../public/show.mp3" preload="metadata"></audio>
+      </div>
+      <div class="investor-rule">
+        <span><strong>AI 심사 50%</strong> · 가상 관객 투표 50%</span>
+        <span>가상 관객 인서트 · AI 생성 이미지</span>
+      </div>
+      <p id="demo-status" role="status" hidden></p>
+    </section>
+    <section class="investor-section" id="results" hidden aria-labelledby="result-title">
+      <div class="result-heading">
+        <div><h2 id="result-title">최종 결과</h2><p id="result-summary"></p></div>
+        <button id="replay" type="button" class="button outline">다시 보기</button>
+      </div>
+      <div class="investor-scores" id="score-cards"></div>
+    </section>
+    <section class="investor-section" id="audience-gallery" aria-labelledby="audience-title">
+      <h2 id="audience-title">AI 생성 관객 인서트</h2>
+      <p>두 공연에 같은 시점과 길이로 놀람과 감동 컷을 삽입합니다. 아래는 연출에 사용할 수 있는 가상 관객 반응입니다.</p>
+      <div class="investor-audience">
+        <figure><div class="audience-still" data-reaction="moved" aria-hidden="true"></div><figcaption>감동</figcaption></figure>
+        <figure><div class="audience-still" data-reaction="surprise" aria-hidden="true"></div><figcaption>놀람</figcaption></figure>
+        <figure><div class="audience-still" data-reaction="delight" aria-hidden="true"></div><figcaption>재미</figcaption></figure>
+        <figure><div class="audience-still" data-reaction="laugh" aria-hidden="true"></div><figcaption>웃음</figcaption></figure>
+        <figure><div class="audience-still" data-reaction="wistful" aria-hidden="true"></div><figcaption>아쉬움</figcaption></figure>
+        <figure><div class="audience-still" data-reaction="sad" aria-hidden="true"></div><figcaption>슬픔</figcaption></figure>
+      </div>
+    </section>
+  </main>
+  <footer class="investor-footer">ALTER STAGE · 공개 프로토타입</footer>
+</body>
+</html>

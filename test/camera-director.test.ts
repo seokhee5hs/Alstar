@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 const { planCamera, cameraAt } = await import(new URL('../public/camera-director.js', import.meta.url).href)
+const { productionCue } = await import(new URL('../public/stage-production.js', import.meta.url).href)
 
 test('each performer gets the same camera proportions and viewers get repeatable cuts', () => {
   const seed = 'sample-match'
@@ -31,4 +32,23 @@ test('music and wardrobe change framing without changing the selected angle', ()
   const close = [{ angle: 'close', at: 0 }]
   assert.notEqual(cameraAt(close, 0, { outfit: 'rose' }).height, cameraAt(close, 0, { outfit: 'noir' }).height)
   assert.equal(cameraAt(close, 0, {}, true).angle, 'wide')
+})
+
+test('production applies the same chorus and reaction time budgets across different tracks', () => {
+  const first = { durationMs: 10_000, chorusAtMs: 4000, genre: 'Synth pop', bpm: 120, inserts: true, angle: 'wide' }
+  const second = { durationMs: 50_000, chorusAtMs: 30_000, genre: 'R&B', bpm: 84, inserts: true, angle: 'wide' }
+  for (const progress of [.2, .35, .5, .78, .95]) {
+    assert.equal(productionCue({ ...first, positionMs: progress * first.durationMs }).reaction,
+      productionCue({ ...second, positionMs: progress * second.durationMs }).reaction)
+  }
+  for (const track of [first, second]) {
+    let chorus = 0
+    for (let index = 0; index < 100; index++) {
+      const cue = productionCue({ ...track, positionMs: (index + .5) / 100 * track.durationMs })
+      if (cue.section === 'chorus') chorus++
+    }
+    assert.equal(chorus, 20)
+  }
+  assert.equal(productionCue({ ...first, positionMs: 3500 }, true).reaction, null)
+  assert.ok(productionCue({ ...first, positionMs: 4800 }).glow > productionCue({ ...first, positionMs: 0 }).glow)
 })

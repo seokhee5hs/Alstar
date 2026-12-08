@@ -3,7 +3,7 @@ const portraits = {
   aurora: { column: 1, mouthX: 246, mouthY: 319 },
   nova: { column: 2, mouthX: 304, mouthY: 278 },
 }
-const stripUrl = '/assets/performers.webp'
+const stripUrl = new URL('./performers.webp', import.meta.url).href
 
 export async function createPhotoStage(container) {
   const image = new Image()

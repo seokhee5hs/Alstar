@@ -1,6 +1,7 @@
 import { animatePortrait } from './creative.js'
 import { stageBackdrop } from './stages.js'
 import { cameraAt, planCamera } from './camera-director.js'
+import { mountStageProduction } from './stage-production.js'
 
 const modelPath = '/assets/segmentation/'
 const cutoutCache = new Map()
@@ -83,6 +84,7 @@ export function createPerformancePlayer({ stage, portrait, audio, modelStatus, o
   shotLabel.className = 'performance-camera-label'
   stage.append(shotLabel)
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  const drawProduction = mountStageProduction(stage)
   let revision = 0
   let source
   let motion
@@ -101,6 +103,8 @@ export function createPerformancePlayer({ stage, portrait, audio, modelStatus, o
     }
     camera.style.transformOrigin = `50% ${shot.height}%`
     camera.style.transform = `translateX(${shot.pan}%) scale(${shot.zoom})`
+    drawProduction({ ...cameraOptions, positionMs, durationMs: cameraOptions.durationMs ?? audio.duration * 1000, angle: shot.angle,
+      inserts: Boolean(source && cameraOptions.inserts) })
   }
 
   function updateCameraPlan() {

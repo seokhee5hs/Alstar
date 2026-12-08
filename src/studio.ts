@@ -39,6 +39,7 @@ const metadata = z.strictObject({
 const analysis = assessment.omit({ performanceVersion: true }).extend({
   durationMs: z.number().int().min(5000).max(60_000),
   estimatedBpm: z.number().int().min(72).max(150).nullish(),
+  chorusAtMs: z.number().int().min(0).max(60_000).nullish(),
   modelSha256: digest,
   audioSha256: digest,
   scoreBps: z.number().int().min(0).max(10_000),
@@ -176,12 +177,14 @@ function creativeSnapshot(row: PerformanceRow): Snapshot | undefined {
 function summary(row: PerformanceRow) {
   const snapshot = creativeSnapshot(row)
   const motion = snapshot?.motion
+  const audioAnalysis = JSON.parse(row.analysis_json) as Analysis
   return {
     id: row.id, artist: row.artist_name, title: row.title, durationMs: row.duration_ms,
     avatar: snapshot?.avatar,
     trackProvider: snapshot?.song?.provider,
     musicGenre: snapshot?.song?.genre,
-    musicBpm: snapshot?.song?.bpm ?? (JSON.parse(row.analysis_json) as Analysis).estimatedBpm ?? undefined,
+    musicBpm: snapshot?.song?.bpm ?? audioAnalysis.estimatedBpm ?? undefined,
+    chorusAtMs: audioAnalysis.chorusAtMs ?? undefined,
     stage: snapshot?.stage,
     motion: motion ? { style: motion.style, bpm: motion.bpm, periodMs: motion.periodMs, keyframes: motion.keyframes } : undefined,
     matchId: row.match_id, status: row.match_id ? 'MATCHED' : row.entered_at === null ? 'READY' : 'WAITING',
