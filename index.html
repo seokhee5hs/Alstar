@@ -1,0 +1,22 @@
+---
+layout: null
+---
+{%- capture home -%}{% include_relative public/index.html %}{%- endcapture -%}
+{%- capture tour -%}{% include public-tour.html %}{%- endcapture -%}
+{{ home
+  | replace: '<body>', '<body data-public-home>'
+  | replace: '"/assets/', '"./public/'
+  | replace: 'href="/"', 'href="./"'
+  | replace: 'href="/stage-lobby"', 'href="#stages"'
+  | replace: 'href="/studio?tool=avatars#creative-workbench"', 'href="#public-avatar"'
+  | replace: 'href="/studio?tool=music#creative-workbench"', 'href="#public-music"'
+  | replace: 'href="/studio?tool=motion#creative-workbench"', 'href="#public-motion"'
+  | replace: 'href="/studio"', 'href="#studio"'
+  | replace: 'href="/account" id="home-account">로그인', 'href="#stages" id="home-account">무대 둘러보기'
+  | replace: '아티스트 만들기', '스튜디오 보기'
+  | replace: '내 공연 등록 →', '스튜디오 예시 보기'
+  | replace: 'AI 노래 만들기', 'AI 음원 예시'
+  | replace: '아바타 꾸미기', '아바타 예시'
+  | replace: '안무 추천', '안무 예시'
+  | replace: '개발용 프로토타입', '공개 둘러보기'
+  | replace: '<!-- public-tour -->', tour }}

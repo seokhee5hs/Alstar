@@ -7,6 +7,7 @@ const dialogBody = document.querySelector('#dialog-body')
 const artistButtons = [...document.querySelectorAll('[data-artist]')]
 const stars = [...document.querySelectorAll('[data-rating]')]
 const supportStatus = document.querySelector('#support-status')
+const publicHome = document.body.hasAttribute('data-public-home')
 
 function readStorage(storage, key, fallback) {
   try {
@@ -136,6 +137,7 @@ function renderPosts(list, limit) {
 
 function openBoard() {
   openModal('팬 게시판', 'board')
+  if (publicHome) dialogBody.prepend(element('p', '체험 메시지는 이 브라우저에 저장됩니다.', 'muted'))
   const list = document.querySelector('#board-list')
   renderPosts(list, 8)
   const form = document.querySelector('#post-form')
@@ -388,6 +390,26 @@ async function openWatch() {
   openModal('무대 보기', 'watch')
   const request = broadcastRequest
   const stage = dialogBody.querySelector('.broadcast')
+  if (publicHome) {
+    const area = document.querySelector('#match-area')
+    const detail = element('p', 'LUMI의 소개와 함께 Aurora와 Nova의 무대를 감상하세요.', 'muted')
+    const vote = element('a', '관객 투표 체험', 'result-link')
+    vote.href = './investor/#watch'
+    area.append(detail, vote)
+    try {
+      const player = await mountBroadcast(stage, {
+        position: 0, completed: false,
+        onStart: () => true, onPosition() {},
+        onError(message) { detail.textContent = message },
+        onEnd() { detail.textContent = '공연이 끝났습니다. 관객 투표와 50:50 결과를 체험할 수 있습니다.' },
+      })
+      if (request !== broadcastRequest) player.destroy()
+      else broadcast = player
+    } catch {
+      if (request === broadcastRequest) detail.textContent = '공연을 불러오지 못했습니다. 다시 시도해 주세요.'
+    }
+    return
+  }
   watchMessage = ''
   watchedPosition = demo?.position ?? 0
   drawWatch()
@@ -473,6 +495,7 @@ for (const entry of document.querySelectorAll('[data-event]')) {
 }
 
 setInterval(() => {
+  if (publicHome) return
   const area = document.querySelector('#match-area')
   if (!modal.open || !area || !demo || demo.match.result || busy) return
   if (demo.match.state === 'PERFORMING') return
@@ -486,6 +509,8 @@ setInterval(() => {
 
 drawSupport()
 renderPosts(document.querySelector('#fan-preview'), 3)
-void api('/demo/config').then(value => { config = value }).catch(() => {})
-void refreshAccount()
+if (!publicHome) {
+  void api('/demo/config').then(value => { config = value }).catch(() => {})
+  void refreshAccount()
+}
 if (location.hash === '#watch') void openWatch()
