@@ -254,6 +254,12 @@ dialog::backdrop { background: #08050bd6; }
 .stage-tile img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
 .stage-tile > div { display: grid; align-content: start; gap: 5px; padding: 9px; flex: 1; }
 .stage-tile .button { justify-self: start; margin-top: 2px; }
+.lobby-stage-samples { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.lobby-stage-samples figure { margin: 0; }
+.lobby-stage-samples img { height: auto; }
+.lobby-stage-samples figcaption { display: grid; gap: 4px; padding: 10px; }
+.lobby-stage-samples figcaption span { font-size: .875rem; }
+@media (max-width: 720px) { .lobby-stage-samples { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .stage-listing-form { margin-top: 14px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .stage-listing-form summary { cursor: pointer; }
 .stage-preview-space.has-stage { background: linear-gradient(transparent 45%, #10081982), var(--stage-image) center / cover; }
