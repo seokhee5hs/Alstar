@@ -7,8 +7,8 @@
   <meta name="color-scheme" content="dark">
   <title>ALTER STAGE · 투자자 공개 시연</title>
   <link rel="stylesheet" href="../public/styles.css">
-  <link rel="stylesheet" href="./demo.css">
-  <script type="module" src="./demo.js"></script>
+  <link rel="stylesheet" href="./demo.css?v=vote-1">
+  <script type="module" src="./demo.js?v=vote-1"></script>
 </head>
 <body class="investor-page">
   <header class="investor-header">
@@ -38,17 +38,32 @@
         <audio src="../public/show.mp3" preload="metadata"></audio>
       </div>
       <div class="investor-rule">
-        <span><strong>AI 심사 50%</strong> · 가상 관객 투표 50%</span>
+        <span><strong>AI 심사 50%</strong> · 관객 투표 50%</span>
         <span>가상 관객 인서트 · AI 생성 이미지</span>
       </div>
       <p id="demo-status" role="status" hidden></p>
     </section>
+    <section class="investor-section" id="viewer-vote" aria-labelledby="vote-title" hidden>
+      <h2 id="vote-title" tabindex="-1">관객 투표</h2>
+      <p id="vote-scope">이번 시연에서 한 표를 선택하세요. 가상 관객 10표와 내 한 표를 이 브라우저 탭의 결과에 합산합니다.</p>
+      <form id="viewer-ballot" aria-describedby="vote-scope">
+        <fieldset>
+          <legend>어느 공연에 투표하시겠어요?</legend>
+          <label><input type="radio" name="artist" value="0" required> <strong>Aurora</strong> <span>Neon Heart</span></label>
+          <label><input type="radio" name="artist" value="1" required> <strong>Nova</strong> <span>Gravity</span></label>
+          <button type="submit" class="button primary">한 표 제출</button>
+        </fieldset>
+      </form>
+      <p id="ballot-receipt" role="status" hidden></p>
+      <button id="retry-result" type="button" class="button outline" hidden>결과 다시 불러오기</button>
+    </section>
     <section class="investor-section" id="results" hidden aria-labelledby="result-title">
       <div class="result-heading">
-        <div><h2 id="result-title">최종 결과</h2><p id="result-summary"></p></div>
-        <button id="replay" type="button" class="button outline">다시 보기</button>
+        <div><h2 id="result-title" tabindex="-1">최종 결과</h2><p id="result-summary"></p></div>
+        <button id="replay" type="button" class="button outline">새 시연 시작</button>
       </div>
       <div class="investor-scores" id="score-cards"></div>
+      <p class="score-note">최종 점수는 반올림 전 AI·관객 반영점수를 더한 뒤 소수 둘째 자리로 반올림합니다.</p>
     </section>
     <section class="investor-section" id="audience-gallery" aria-labelledby="audience-title">
       <h2 id="audience-title">AI 생성 관객 인서트</h2>

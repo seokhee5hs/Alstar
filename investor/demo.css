@@ -19,6 +19,19 @@
 .investor-section { margin-top: 42px; }
 .investor-section h2 { font-size: clamp(1.5rem, 3.5vw, 2.4rem); margin-bottom: 6px; }
 .investor-section p { line-height: 1.6; }
+#viewer-ballot fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+  margin: 12px 0 0; padding: 0; border: 0; min-inline-size: 0; }
+#viewer-ballot legend { padding: 0 0 9px; color: #e8d5f1; }
+#viewer-ballot label { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 9px;
+  padding: 12px; border: 1px solid #624d7a; border-radius: 10px; background: #1b1428; cursor: pointer; }
+#viewer-ballot label:has(:checked) { border-color: #e7a8ef; background: #33203e; }
+#viewer-ballot label span { grid-column: 2; font-size: .875rem; color: #cfc0dd; }
+#viewer-ballot input { accent-color: #e7a8ef; margin: 0; }
+#viewer-ballot button { grid-column: 1 / -1; justify-self: start; }
+#ballot-receipt, #retry-result { margin-top: 8px; }
+.viewer-vote-badge { display: inline-block; border: 1px solid #a965ab; border-radius: 6px; padding: 3px 7px; margin: 6px 0;
+  font-size: .875rem; color: #f6d3ff; }
+.vote-explanation, .score-note { margin-top: 8px; color: #cfc0dd; font-size: .875rem; }
 .result-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .investor-scores, .investor-audience { display: grid; gap: 12px; margin-top: 14px; }
 .investor-scores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
