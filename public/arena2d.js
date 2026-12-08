@@ -38,7 +38,9 @@ export async function createPhotoStage(container) {
     const imageWidth = width * factor
     const imageHeight = faceCropHeight * factor
     const x = (viewportWidth - imageWidth) / 2 + sway * 8
-    const y = (viewportHeight - imageHeight) / 2 + breath * 3
+    const centeredY = (viewportHeight - imageHeight) / 2
+    const faceY = viewportHeight * .45 - (portrait.mouthY - faceCropTop) * factor
+    const y = (cue.scene === 'host' ? centeredY : Math.max(centeredY, faceY)) + breath * 3
 
     context.setTransform(ratio, 0, 0, ratio, 0, 0)
     context.clearRect(0, 0, viewportWidth, viewportHeight)
