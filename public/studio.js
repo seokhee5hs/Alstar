@@ -565,7 +565,7 @@ function bindSampleStages(enabled) {
         select.replaceChildren(new Option('공연 선택', ''), ...performances.map(performance =>
           new Option(`${performance.artist} · ${performance.title}`, performance.id)))
         if (performances.length === 1) select.value = performances[0].id
-        status.textContent = '가상 상대와 경연하며 AI 심사 100%로 결과를 확인합니다.'
+        status.textContent = '공연이 끝나면 가상 관객이 투표합니다. AI 심사와 가상 관객 투표를 각각 50%씩 반영합니다.'
         form.hidden = false
         select.focus()
       } catch (error) {
@@ -728,8 +728,9 @@ async function showArena() {
   function renderCards() {
     if (payload.practice) {
       document.querySelector('#room-type').textContent = payload.sampleStage ? '샘플 무대 · 가상 상대' : '내 가상 매칭 · 개인 시연'
-      document.querySelector('#vote-title').textContent = 'AI 심사'
-      document.querySelector('#room-score-rule').textContent = 'AI 심사 100%'
+      document.querySelector('#vote-title').textContent = payload.simulatedAudience ? '가상 관객 투표' : 'AI 심사'
+      document.querySelector('#room-score-rule').textContent = payload.simulatedAudience
+        ? 'AI 심사 50% · 가상 관객 투표 50%' : 'AI 심사 100%'
     } else if (payload.simulation) document.querySelector('#room-type').textContent = '가상 경연 시연 · 가상 창작자와 시연 투표'
     title.textContent = payload.performances.map(performance => performance.artist).join(' vs ')
     const stageTitle = payload.stage?.title ?? '기본 무대'
@@ -779,22 +780,34 @@ async function showArena() {
   }
 
   function drawVote() {
-    const { match, opensAt } = payload
+    const { match, opensAt, simulatedAudience } = payload
     const deadline = match.voteClosesAt ?? opensAt
     const seconds = Math.max(0, Math.ceil((Date.parse(deadline) - Date.parse(match.serverTime)) / 1000))
     const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
     const lines = { PERFORMING: `두 공연을 감상하세요 · 투표 시작까지 ${time}`, VOTING: `투표 마감까지 ${time}`, TALLYING: '집계 중', FINAL: '최종 결과 발표' }
-    status.textContent = payload.practice && !match.result
+    status.textContent = payload.practice && !simulatedAudience && !match.result
       ? (match.state === 'PERFORMING' ? `개인 시연 · 결과 발표까지 ${time}` : 'AI 심사 집계 중')
       : lines[match.state] ?? '공연 준비 중'
-    const key = [match.state, owner, receipt?.slot, voting].join()
+    const key = [match.state, owner, receipt?.slot, voting, simulatedAudience?.received].join()
     if (key === priorKey) return
     priorKey = key
     voteArea.replaceChildren()
     if (match.result) {
       const winner = match.entries.find(entry => entry.slot === match.result.winnerSlot)
-      voteArea.append(node('p', winner ? `${winner.name} 승리` : '무승부'), link(payload.practice ? 'AI 심사 결과 보기'
+      voteArea.append(node('p', winner ? `${winner.name} 승리` : '무승부'), link(payload.practice && !simulatedAudience ? 'AI 심사 결과 보기'
         : 'AI 심사와 관객 점수 보기', resultUrl(roomId), 'result-link'))
+    } else if (simulatedAudience) {
+      if (match.state === 'PERFORMING') {
+        voteArea.append(node('p', '공연 시간이 끝나면 가상 관객의 시연 투표가 시작됩니다.', 'muted'))
+      } else {
+        const progress = node('progress')
+        progress.max = simulatedAudience.total
+        progress.value = simulatedAudience.received
+        progress.setAttribute('aria-label', '가상 관객 투표 진행률')
+        const count = node('p', `가상 관객 투표 ${simulatedAudience.received} / ${simulatedAudience.total}표`)
+        count.setAttribute('role', 'status')
+        voteArea.append(count, progress)
+      }
     } else if (payload.practice) {
       voteArea.append(node('p', 'AI 심사로만 진행하는 개인 시연입니다. 기존 출전 대기는 유지됩니다.', 'muted'))
     } else if (receipt) {
@@ -845,7 +858,7 @@ async function showArena() {
         arena.hidden = false
         loaded = true
       }
-      if (!ballotLoaded && account) {
+      if (!ballotLoaded && account && !payload.practice) {
         try {
           const ballot = await request(`${matchPath}/ballots/me`)
           receipt = ballot.ballot ?? receipt

@@ -96,7 +96,7 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
       if (matchId && !studio && db.prepare('SELECT 1 FROM studio_practice_matches WHERE match_id = ?').get(matchId)) {
         throw new DomainError(404, 'STUDIO_CONTEST_NOT_FOUND')
       }
-      const privatePractice = matchId && studio?.requireContestAccess(matchId, accounts.identify(request)?.actor)
+      const privatePractice = matchId ? studio?.requireContestAccess(matchId, accounts.identify(request)?.actor) : undefined
       if (matchId) studio?.sync(matchId)
       if (method === 'GET' && await serveWebsite(path, response, request.headers.range)) return
       if (method === 'GET' && (path === '/result' || preview)) {
@@ -106,7 +106,11 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
         })
-        return response.end(renderPreview(match, id ? studio?.isShowcase(id) : false, Boolean(privatePractice)))
+        return response.end(renderPreview(match, {
+          simulation: Boolean(id && studio?.isShowcase(id)),
+          practice: Boolean(privatePractice),
+          simulatedAudience: Boolean(privatePractice?.simulated_audience),
+        }))
       }
       if (method === 'GET' && path === '/api/v1/account') {
         return respond(response, 200, { account: accounts.identify(request)?.account ?? null, mailAvailable: Boolean(mail), verificationRequired })

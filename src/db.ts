@@ -12,7 +12,8 @@ const practiceTable = `
     opponent_copy_id TEXT NOT NULL UNIQUE REFERENCES studio_performances(id),
     opponent_original_id TEXT NOT NULL REFERENCES studio_performances(id),
     sample_stage_id TEXT NOT NULL DEFAULT '',
-    UNIQUE (original_id, sample_stage_id)
+    simulated_audience INTEGER NOT NULL DEFAULT 0 CHECK (simulated_audience IN (0, 1)),
+    UNIQUE (original_id, sample_stage_id, simulated_audience)
   ) STRICT;
 `
 
@@ -175,12 +176,16 @@ export function openDatabase(path = process.env.DATABASE_PATH ?? 'data/alter-sta
     if (!columns.some(column => column.name === 'email_verified_at')) {
       db.exec('ALTER TABLE accounts ADD COLUMN email_verified_at INTEGER')
     }
-    if (!db.prepare('PRAGMA table_info(studio_practice_matches)').all().some(column => column.name === 'sample_stage_id')) {
+    const practiceColumns = db.prepare('PRAGMA table_info(studio_practice_matches)').all()
+    if (!practiceColumns.some(column => column.name === 'simulated_audience')) {
+      const sampleStage = practiceColumns.some(column => column.name === 'sample_stage_id') ? 'sample_stage_id' : "''"
       db.exec(`
         ALTER TABLE studio_practice_matches RENAME TO previous_studio_practice_matches;
         ${practiceTable}
-        INSERT INTO studio_practice_matches (match_id, original_id, participant_copy_id, opponent_copy_id, opponent_original_id)
-          SELECT match_id, original_id, participant_copy_id, opponent_copy_id, opponent_original_id FROM previous_studio_practice_matches;
+        INSERT INTO studio_practice_matches
+          (match_id, original_id, participant_copy_id, opponent_copy_id, opponent_original_id, sample_stage_id)
+          SELECT match_id, original_id, participant_copy_id, opponent_copy_id, opponent_original_id, ${sampleStage}
+          FROM previous_studio_practice_matches;
         DROP TABLE previous_studio_practice_matches;
       `)
     }

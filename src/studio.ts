@@ -22,6 +22,13 @@ const audioLimit = 12 * 1024 * 1024
 const bodyLimit = imageLimit + audioLimit + 16_384
 const uploadLimit = 10
 const contestVoteSeconds = 300
+const sampleVoteIntervalMs = 700
+const sampleBallots = [1, 2, 1, 1, 2, 1, 2, 1, 2, 1] as const
+const contestRules = {
+  official: { version: 'studio-50-50-v1', voteSeconds: contestVoteSeconds, audienceWeightBps: 5000 },
+  practice: { version: 'studio-practice-ai-v1', voteSeconds: 1, audienceWeightBps: 0 },
+  sample: { version: 'studio-sample-50-50-v1', voteSeconds: 8, audienceWeightBps: 5000 },
+}
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const metadata = z.strictObject({
   id: z.uuid(),
@@ -47,6 +54,7 @@ type Practice = {
   opponent_copy_id: string
   opponent_original_id: string
   sample_stage_id: string
+  simulated_audience: number
 }
 
 type PerformanceRow = {
@@ -220,7 +228,8 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
     if (count >= uploadLimit) throw new DomainError(409, 'STUDIO_UPLOAD_LIMIT')
   }
 
-  function pair(first: PerformanceRow, second: PerformanceRow, now: number, practice = false) {
+  function pair(first: PerformanceRow, second: PerformanceRow, now: number, mode: keyof typeof contestRules = 'official') {
+    const practice = mode !== 'official'
     const stage = creativeSnapshot(first)?.stage
     const scene = stage ? `stage-v1-${stage.id}-${stage.lighting}` : 'studio-2d-v1'
     const entries = [matchEntry(first, scene), matchEntry(second, scene)] as const
@@ -232,8 +241,7 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
     const sourceHash = hash(`${a.audioSha256}:${b.audioSha256}`)
     const input = matchInput.parse({
       entries,
-      rules: practice ? { version: 'studio-practice-ai-v1', voteSeconds: 1, audienceWeightBps: 0 }
-        : { version: 'studio-50-50-v1', voteSeconds: contestVoteSeconds, audienceWeightBps: 5000 },
+      rules: contestRules[mode],
       judging: {
         source: 'ai', model: 'CREPE Tiny', rubricVersion: recordedRubric,
         inputVersion: `studio-${sourceHash.slice(0, 24)}`, audioSha256: sourceHash, modelSha256: a.modelSha256,
@@ -265,10 +273,27 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
     if (!schedule) return undefined
     const scheduledOpenAt = schedule.vote_opens_at as number
     if (clock() >= scheduledOpenAt) {
-      const current = matches.readMatch(id)
-      const updated = current.state === 'PERFORMING'
-        ? matches.command(id, operator, 'open-voting', '공연 관람 시간 종료', scheduledOpenAt) : current
-      if (updated.state === 'TALLYING') matches.command(id, operator, 'finalize', '사용자 경연 투표 마감')
+      const state = matches.readMatch(id).state
+      const simulated = practiceMatch(id)?.simulated_audience
+      if (state === 'FINAL' || (state === 'VOTING' && !simulated)) return scheduledOpenAt
+      writeTransaction(db, () => {
+        const current = matches.readMatch(id)
+        if (current.state === 'FINAL') return
+        const updated = current.state === 'PERFORMING'
+          ? matches.command(id, operator, 'open-voting', '공연 관람 시간 종료', scheduledOpenAt) : current
+        if (simulated) {
+          const now = clock()
+          const insert = db.prepare(`
+            INSERT INTO ballots (match_id, voter_id, slot, submitted_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT(match_id, voter_id) DO NOTHING
+          `)
+          sampleBallots.forEach((slot, index) => {
+            const submittedAt = scheduledOpenAt + (index + 1) * sampleVoteIntervalMs
+            if (submittedAt <= now) insert.run(id, `studio-virtual-audience-${index + 1}`, slot, submittedAt)
+          })
+        }
+        if (updated.state === 'TALLYING') matches.command(id, operator, 'finalize', '경연 투표 마감')
+      })
     }
     return scheduledOpenAt
   }
@@ -318,6 +343,10 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
       simulation: Boolean(practice) || isShowcase(id),
       practice: Boolean(practice),
       sampleStage: Boolean(practice?.sample_stage_id),
+      simulatedAudience: practice?.simulated_audience ? {
+        received: db.prepare('SELECT count(*) AS count FROM ballots WHERE match_id = ?').get(id)?.count,
+        total: sampleBallots.length,
+      } : undefined,
       viewerIsParticipant: viewer ? rows.some(row => row.owner_id === viewer.userId) : false,
       hostArtist: rows[0]?.artist_name,
       stage: rows[0] ? creativeSnapshot(rows[0])?.stage ?? null : null,
@@ -465,8 +494,9 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
       return writeTransaction(db, () => {
         const original = own(id, actor)
         if (removed(id)) throw new DomainError(409, 'STUDIO_PERFORMANCE_REMOVED')
-        const existing = db.prepare('SELECT match_id FROM studio_practice_matches WHERE original_id = ? AND sample_stage_id = ?')
-          .get(id, sampleId ?? '')
+        const simulatedAudience = sampleId ? 1 : 0
+        const existing = db.prepare(`SELECT match_id FROM studio_practice_matches
+          WHERE original_id = ? AND sample_stage_id = ? AND simulated_audience = ?`).get(id, sampleId ?? '', simulatedAudience)
         if (existing) return { matchId: existing.match_id as string }
         const reference = db.prepare(`
           SELECT e.performance_id FROM studio_showcases s
@@ -478,11 +508,11 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
         const now = clock()
         const first = cloneForPractice(original, actor.userId, original.artist_name, now, sampleId ? stages.sample(sampleId) : undefined)
         const second = cloneForPractice(opponent, 'studio-system-practice', opponent.artist_name, now)
-        const matchId = pair(first, second, now, true)
+        const matchId = pair(first, second, now, sampleId ? 'sample' : 'practice')
         db.prepare(`INSERT INTO studio_practice_matches
-          (match_id, original_id, participant_copy_id, opponent_copy_id, opponent_original_id, sample_stage_id)
-          VALUES (?, ?, ?, ?, ?, ?)`)
-          .run(matchId, id, first.id, second.id, opponent.id, sampleId ?? '')
+          (match_id, original_id, participant_copy_id, opponent_copy_id, opponent_original_id, sample_stage_id, simulated_audience)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`)
+          .run(matchId, id, first.id, second.id, opponent.id, sampleId ?? '', simulatedAudience)
         return { matchId }
       })
     },

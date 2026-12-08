@@ -290,7 +290,8 @@ test('creator media uploads pair two owners for real AI judging and audience vot
     const view = await (await call(path, 'GET', a)).json()
     assert.equal(view.sampleStage, true)
     assert.equal(view.stage.id, stageId)
-    assert.equal(view.match.rules.audienceWeightBps, 0)
+    assert.equal(view.match.rules.audienceWeightBps, 5000)
+    assert.deepEqual(view.simulatedAudience, { received: 0, total: 10 })
     assert.deepEqual(view.match.entries.map((entry: { sceneVersion: string }) => entry.sceneVersion),
       [`stage-v1-${stageId}-natural`, `stage-v1-${stageId}-natural`])
     assert.equal((await call(path, 'GET', b)).status, 404)
@@ -303,12 +304,35 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   assert.equal(afterSamples[0].stage.lighting, 'violet')
   assert.equal(afterSamples[0].practiceId, trial.matchId)
   assert.equal((await (await call(studio + '/contests')).json()).length, 1)
-  now = Math.max(...sampleRooms.map(({ opensAt }) => Date.parse(opensAt))) + 1001
+  const sampleOpensAt = Math.max(...sampleRooms.map(({ opensAt }) => Date.parse(opensAt)))
+  now = sampleOpensAt + 2100
+  const firstSample = sampleRooms[0]
+  assert.ok(firstSample)
+  for (const response of await Promise.all([call(firstSample.path, 'GET', a), call(firstSample.path, 'GET', a)])) {
+    const view = await response.json()
+    assert.equal(view.match.state, 'VOTING')
+    assert.deepEqual(view.simulatedAudience, { received: 3, total: 10 })
+  }
+  const fakeVote = await call(`/api/v1/matches/${firstSample.matchId}/ballots`, 'POST', a, '{"slot":1}')
+  assert.equal(fakeVote.status, 409)
+  assert.equal((await fakeVote.json()).code, 'STUDIO_PRACTICE_NO_BALLOTS')
+  now = sampleOpensAt + 8000
   for (const { path, matchId } of sampleRooms) {
     const view = await (await call(path, 'GET', a)).json()
     assert.equal(view.match.state, 'FINAL')
+    assert.equal(view.match.result.totalVotes, 10)
+    assert.deepEqual(view.match.result.slots.map((slot: { votes: number }) => slot.votes), [6, 4])
+    assert.deepEqual(view.match.result.slots.map((slot: { breakdown: { audienceContributionBps: number } }) =>
+      slot.breakdown.audienceContributionBps), [3000, 2000])
+    for (const { scoreBps, breakdown } of view.match.result.slots) {
+      assert.equal(breakdown.judgingContributionBps, Math.round(breakdown.judgeScoreBps / 2))
+      assert.equal(scoreBps, breakdown.judgingContributionBps + breakdown.audienceContributionBps)
+    }
     assert.equal(view.match.result.judging.assessments[0].criteria.length, 3)
-    assert.match(await (await call(`/matches/${matchId}`, 'GET', a)).text(), /멜로디 선명도/)
+    const resultPage = await (await call(`/matches/${matchId}`, 'GET', a)).text()
+    assert.match(resultPage, /가상 관객 투표 10표 · AI 심사 50% · 가상 관객 50%/)
+    assert.match(resultPage, /가상 관객 득표율 60% × 50%/)
+    assert.match(resultPage, /멜로디 선명도/)
   }
 
   const join = JSON.stringify({ hostId: aId })
