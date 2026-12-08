@@ -4,6 +4,18 @@ import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import type { Actor } from './domain.ts'
 
+const practiceTable = `
+  CREATE TABLE IF NOT EXISTS studio_practice_matches (
+    match_id TEXT PRIMARY KEY REFERENCES studio_matches(match_id),
+    original_id TEXT NOT NULL,
+    participant_copy_id TEXT NOT NULL UNIQUE REFERENCES studio_performances(id),
+    opponent_copy_id TEXT NOT NULL UNIQUE REFERENCES studio_performances(id),
+    opponent_original_id TEXT NOT NULL REFERENCES studio_performances(id),
+    sample_stage_id TEXT NOT NULL DEFAULT '',
+    UNIQUE (original_id, sample_stage_id)
+  ) STRICT;
+`
+
 export function openDatabase(path = process.env.DATABASE_PATH ?? 'data/alter-stage.sqlite') {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(path)
@@ -144,13 +156,7 @@ export function openDatabase(path = process.env.DATABASE_PATH ?? 'data/alter-sta
       match_id TEXT PRIMARY KEY REFERENCES matches(id),
       vote_opens_at INTEGER NOT NULL
     ) STRICT;
-    CREATE TABLE IF NOT EXISTS studio_practice_matches (
-      match_id TEXT PRIMARY KEY REFERENCES studio_matches(match_id),
-      original_id TEXT NOT NULL UNIQUE,
-      participant_copy_id TEXT NOT NULL UNIQUE REFERENCES studio_performances(id),
-      opponent_copy_id TEXT NOT NULL UNIQUE REFERENCES studio_performances(id),
-      opponent_original_id TEXT NOT NULL REFERENCES studio_performances(id)
-    ) STRICT;
+    ${practiceTable}
     CREATE TABLE IF NOT EXISTS studio_showcases (
       match_id TEXT PRIMARY KEY REFERENCES studio_matches(match_id)
     ) STRICT;
@@ -168,6 +174,15 @@ export function openDatabase(path = process.env.DATABASE_PATH ?? 'data/alter-sta
     const columns = db.prepare('PRAGMA table_info(accounts)').all()
     if (!columns.some(column => column.name === 'email_verified_at')) {
       db.exec('ALTER TABLE accounts ADD COLUMN email_verified_at INTEGER')
+    }
+    if (!db.prepare('PRAGMA table_info(studio_practice_matches)').all().some(column => column.name === 'sample_stage_id')) {
+      db.exec(`
+        ALTER TABLE studio_practice_matches RENAME TO previous_studio_practice_matches;
+        ${practiceTable}
+        INSERT INTO studio_practice_matches (match_id, original_id, participant_copy_id, opponent_copy_id, opponent_original_id)
+          SELECT match_id, original_id, participant_copy_id, opponent_copy_id, opponent_original_id FROM previous_studio_practice_matches;
+        DROP TABLE previous_studio_practice_matches;
+      `)
     }
   })
   return db

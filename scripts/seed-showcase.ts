@@ -18,10 +18,8 @@ let now = Date.now() - 10 * 60_000
 const clock = () => now
 const studio = createStudio(db, createMatchService(db, clock), clock)
 const latest = studio.showcaseId()
-const priorStages = latest ? studio.contest(latest).performances.map(item => item.stage?.id) : []
-const existing = latest && priorStages.length === 2 && priorStages.every(Boolean) && priorStages[0] !== priorStages[1] ? latest : undefined
-if (existing) {
-  console.log(`/arena/${existing}`)
+if (latest) {
+  console.log(`/arena/${latest}`)
   db.close()
 } else {
   const server = createApi(db, clock, undefined, false, true)

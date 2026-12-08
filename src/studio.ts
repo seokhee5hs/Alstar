@@ -46,6 +46,7 @@ type Practice = {
   participant_copy_id: string
   opponent_copy_id: string
   opponent_original_id: string
+  sample_stage_id: string
 }
 
 type PerformanceRow = {
@@ -284,7 +285,7 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
     return practice
   }
 
-  function cloneForPractice(source: PerformanceRow, owner: string, name: string, now: number) {
+  function cloneForPractice(source: PerformanceRow, owner: string, name: string, now: number, stage?: Snapshot['stage']) {
     const id = randomUUID()
     // Practice references the immutable originals for playback instead of duplicating the media.
     db.prepare(`
@@ -292,8 +293,9 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
         (id, owner_id, artist_name, title, duration_ms, image, audio, audio_sha, analysis_json, created_at)
       VALUES (?, ?, ?, ?, ?, X'', X'', ?, ?, ?)
     `).run(id, owner, name, source.title, source.duration_ms, source.audio_sha, source.analysis_json, now)
-    if (source.creative_json) {
-      db.prepare('INSERT INTO studio_performance_creative VALUES (?, ?)').run(id, source.creative_json)
+    const snapshot = stage ? JSON.stringify({ ...creativeSnapshot(source), stage }) : source.creative_json
+    if (snapshot) {
+      db.prepare('INSERT INTO studio_performance_creative VALUES (?, ?)').run(id, snapshot)
     }
     return find(id)!
   }
@@ -315,6 +317,7 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
       opensAt: new Date(opening).toISOString(),
       simulation: Boolean(practice) || isShowcase(id),
       practice: Boolean(practice),
+      sampleStage: Boolean(practice?.sample_stage_id),
       viewerIsParticipant: viewer ? rows.some(row => row.owner_id === viewer.userId) : false,
       hostArtist: rows[0]?.artist_name,
       stage: rows[0] ? creativeSnapshot(rows[0])?.stage ?? null : null,
@@ -361,7 +364,7 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
         ) AND NOT EXISTS (SELECT 1 FROM studio_practice_matches q WHERE q.participant_copy_id = p.id)
         ORDER BY p.created_at DESC
       `).all(actor.userId) as PerformanceRow[]).map(row => {
-        const practiceId = db.prepare('SELECT match_id FROM studio_practice_matches WHERE original_id = ?')
+        const practiceId = db.prepare("SELECT match_id FROM studio_practice_matches WHERE original_id = ? AND sample_stage_id = ''")
           .get(row.id)?.match_id as string | undefined
         if (!row.match_id) return { ...summary(row), practiceId }
         sync(row.match_id)
@@ -458,11 +461,12 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
       })
     },
 
-    practice(id: string, actor: Actor) {
+    practice(id: string, actor: Actor, sampleId?: Parameters<typeof stages.sample>[0]) {
       return writeTransaction(db, () => {
         const original = own(id, actor)
         if (removed(id)) throw new DomainError(409, 'STUDIO_PERFORMANCE_REMOVED')
-        const existing = db.prepare('SELECT match_id FROM studio_practice_matches WHERE original_id = ?').get(id)
+        const existing = db.prepare('SELECT match_id FROM studio_practice_matches WHERE original_id = ? AND sample_stage_id = ?')
+          .get(id, sampleId ?? '')
         if (existing) return { matchId: existing.match_id as string }
         const reference = db.prepare(`
           SELECT e.performance_id FROM studio_showcases s
@@ -472,11 +476,13 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
         const opponent = reference && find(reference.performance_id as string)
         if (!opponent) throw new DomainError(503, 'STUDIO_PRACTICE_UNAVAILABLE')
         const now = clock()
-        const first = cloneForPractice(original, actor.userId, original.artist_name, now)
+        const first = cloneForPractice(original, actor.userId, original.artist_name, now, sampleId ? stages.sample(sampleId) : undefined)
         const second = cloneForPractice(opponent, 'studio-system-practice', opponent.artist_name, now)
         const matchId = pair(first, second, now, true)
-        db.prepare('INSERT INTO studio_practice_matches VALUES (?, ?, ?, ?, ?)')
-          .run(matchId, id, first.id, second.id, opponent.id)
+        db.prepare(`INSERT INTO studio_practice_matches
+          (match_id, original_id, participant_copy_id, opponent_copy_id, opponent_original_id, sample_stage_id)
+          VALUES (?, ?, ?, ?, ?, ?)`)
+          .run(matchId, id, first.id, second.id, opponent.id, sampleId ?? '')
         return { matchId }
       })
     },

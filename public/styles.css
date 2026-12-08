@@ -257,8 +257,9 @@ dialog::backdrop { background: #08050bd6; }
 .lobby-stage-samples { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .lobby-stage-samples figure { margin: 0; }
 .lobby-stage-samples img { height: auto; }
-.lobby-stage-samples figcaption { display: grid; gap: 4px; padding: 10px; }
+.lobby-stage-samples figcaption { display: grid; flex: 1; grid-template-rows: auto 1fr auto; gap: 4px; padding: 10px; }
 .lobby-stage-samples figcaption span { font-size: .875rem; }
+.lobby-stage-samples figcaption .button { margin-top: auto; justify-self: start; }
 @media (max-width: 720px) { .lobby-stage-samples { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .stage-listing-form { margin-top: 14px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .stage-listing-form summary { cursor: pointer; }
@@ -286,3 +287,4 @@ dialog::backdrop { background: #08050bd6; }
 .stage-danger { background: #572435; color: #ffe5ef; border-color: #97465d; }
 .stage-delete-dialog h2 { margin-bottom: 8px; }
 .stage-delete-dialog .actions { justify-content: flex-end; margin-top: 18px; }
+#sample-stage-form[hidden] { display: none; }

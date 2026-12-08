@@ -19,6 +19,7 @@ const daysMs = 86_400_000
 const premiumId = 'aurora-vault'
 
 const presetIds = ['rooftop', 'desert', 'garden'] as const
+export const sampleStageId = z.enum([...presetIds, premiumId])
 const lights = ['natural', 'violet', 'amber', 'aqua'] as const
 const listingId = z.union([z.uuid(), z.literal(premiumId)])
 export const stageSelection = z.discriminatedUnion('source', [
@@ -136,6 +137,11 @@ export function createStages(db: DatabaseSync, clock: () => number) {
   }
 
   return {
+    sample(id: z.infer<typeof sampleStageId>) {
+      if (id !== premiumId) return withStage({ source: 'preset', id, lighting: 'natural' })
+      return { source: 'listing' as const, id, title: listing(id).title, image: imageUrl(id), lighting: 'natural' as const }
+    },
+
     list(owner: string) {
       const rows = db.prepare(`SELECT id, seller_id, title, tokens, days, uses FROM studio_stage_listings
         ORDER BY created_at DESC LIMIT 30`).all() as Listing[]

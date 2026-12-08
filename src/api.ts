@@ -11,7 +11,7 @@ import { respondAsset, serveWebsite } from './website.ts'
 import { createAccountMail } from './account-mail.ts'
 import type { AccountMail } from './account-mail.ts'
 import { avatarPrompt, createCreative, motionPrompt, musicPrompt, saveAvatar, updateAvatarStyle } from './creative.ts'
-import { createStages, licenseRequest, stageRequest } from './stages.ts'
+import { createStages, licenseRequest, sampleStageId, stageRequest } from './stages.ts'
 import { createStudio } from './studio.ts'
 import { demoViewerId, finishDemo, openDemoVoting, startDemo } from './demo.ts'
 
@@ -23,8 +23,9 @@ const previewRoute = /^\/matches\/([0-9a-f-]{36})$/
 const publicMatch = /^\/api\/v1\/matches\/([0-9a-f-]{36})(\/ballots(?:\/me)?)?$/
 const demoCommand = /^\/api\/v1\/demo\/matches\/([0-9a-f-]{36})\/(open-voting|finalize)$/
 const studioPerformance = /^\/api\/v1\/studio\/performances\/([0-9a-fA-F-]{36})$/
-const studioAction = /^\/api\/v1\/studio\/performances\/([0-9a-fA-F-]{36})\/(enter|open|join|withdraw|remove|practice)$/
+const studioAction = /^\/api\/v1\/studio\/performances\/([0-9a-fA-F-]{36})\/(enter|open|join|withdraw|remove|practice|sample-practice)$/
 const studioJoin = z.strictObject({ hostId: z.uuid() })
+const studioSamplePractice = z.strictObject({ stageId: sampleStageId })
 const studioMedia = /^\/api\/v1\/studio\/performances\/([0-9a-fA-F-]{36})\/(image|audio)$/
 const studioContest = /^\/api\/v1\/studio\/contests\/([0-9a-f-]{36})$/
 const adminMatch = /^\/api\/v1\/admin\/matches\/([0-9a-f-]{36})\/commands$/
@@ -231,6 +232,12 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
             case 'practice':
               if (!demoEnabled) throw new DomainError(404, 'ROUTE_NOT_FOUND')
               return respond(response, 200, studio.practice(id, accounts.requireAccount(request)))
+            case 'sample-practice': {
+              if (!demoEnabled) throw new DomainError(404, 'ROUTE_NOT_FOUND')
+              const actor = accounts.requireAccount(request)
+              const { stageId } = await readJson(request, studioSamplePractice)
+              return respond(response, 200, studio.practice(id, actor, stageId))
+            }
           }
         }
         const media = studioMedia.exec(path)

@@ -524,7 +524,77 @@ async function showStudio(practiceEnabled) {
   }, 7000)
 }
 
-async function showStageLobby(showcaseId) {
+function bindSampleStages(enabled) {
+  const dialog = document.querySelector('#sample-stage-dialog')
+  const form = document.querySelector('#sample-stage-form')
+  const select = document.querySelector('#sample-performance')
+  const status = document.querySelector('#sample-stage-status')
+  const next = document.querySelector('#sample-stage-next')
+  const submit = form.querySelector('button')
+  const close = dialog.querySelector('form[method=dialog] button')
+  let stageId
+  let revision = 0
+
+  for (const control of document.querySelectorAll('[data-sample-stage]')) {
+    control.addEventListener('click', async () => {
+      const current = ++revision
+      stageId = control.dataset.sampleStage
+      document.querySelector('#sample-stage-title').textContent = control.getAttribute('aria-label')
+      status.textContent = ''
+      form.hidden = true
+      next.replaceChildren()
+      dialog.showModal()
+      if (!enabled) {
+        status.textContent = errorText.STUDIO_PRACTICE_UNAVAILABLE
+        return
+      }
+      if (!account) {
+        status.textContent = '로그인한 뒤 내 공연을 골라 참가할 수 있습니다.'
+        next.append(link('로그인', accountHref('/stage-lobby'), 'button primary'))
+        return
+      }
+      status.textContent = '내 공연을 불러오는 중…'
+      try {
+        const performances = await request(`${root}/performances`)
+        if (current !== revision || !dialog.open) return
+        if (!performances.length) {
+          status.textContent = '샘플 무대에 가져갈 공연을 먼저 등록하세요.'
+          next.append(link('공연 만들기', '/studio#performance-form', 'button primary'))
+          return
+        }
+        select.replaceChildren(new Option('공연 선택', ''), ...performances.map(performance =>
+          new Option(`${performance.artist} · ${performance.title}`, performance.id)))
+        if (performances.length === 1) select.value = performances[0].id
+        status.textContent = '가상 상대와 경연하며 AI 심사 100%로 결과를 확인합니다.'
+        form.hidden = false
+        select.focus()
+      } catch (error) {
+        if (current === revision && dialog.open) status.textContent = error.message
+      }
+    })
+  }
+
+  dialog.addEventListener('cancel', event => {
+    if (submit.disabled) event.preventDefault()
+  })
+  form.addEventListener('submit', async event => {
+    event.preventDefault()
+    if (submit.disabled || !select.value) return
+    submit.disabled = close.disabled = true
+    status.textContent = '가상 상대와 경연을 준비하는 중…'
+    try {
+      const result = await request(`${root}/performances/${select.value}/sample-practice`, { method: 'POST', body: { stageId } })
+      dialog.close()
+      location.assign(arenaUrl(result.matchId))
+    } catch (error) {
+      status.textContent = error.message
+    } finally {
+      submit.disabled = close.disabled = false
+    }
+  })
+}
+
+async function showStageLobby(showcaseId, practiceEnabled) {
   document.title = '경연 대기실 · ALTER STAGE'
   document.querySelector('#stage-lobby-page').hidden = false
   const list = document.querySelector('#open-stage-list')
@@ -533,6 +603,8 @@ async function showStageLobby(showcaseId) {
   const picker = document.querySelector('#guest-picker')
   const select = document.querySelector('#guest-performance')
   const back = '/stage-lobby'
+  bindSampleStages(practiceEnabled)
+  if (location.hash === '#stage-samples-title') document.querySelector('#stage-samples-title').scrollIntoView()
   if (showcaseId) document.querySelector('#stage-lobby-links').append(link('공유 무대 시연 보기', arenaUrl(showcaseId)))
   if (!account) {
     refreshButton.hidden = true
@@ -655,13 +727,18 @@ async function showArena() {
 
   function renderCards() {
     if (payload.practice) {
-      document.querySelector('#room-type').textContent = '내 가상 매칭 · 개인 시연'
+      document.querySelector('#room-type').textContent = payload.sampleStage ? '샘플 무대 · 가상 상대' : '내 가상 매칭 · 개인 시연'
       document.querySelector('#vote-title').textContent = 'AI 심사'
       document.querySelector('#room-score-rule').textContent = 'AI 심사 100%'
     } else if (payload.simulation) document.querySelector('#room-type').textContent = '가상 경연 시연 · 가상 창작자와 시연 투표'
     title.textContent = payload.performances.map(performance => performance.artist).join(' vs ')
     const stageTitle = payload.stage?.title ?? '기본 무대'
-    document.querySelector('#room-stage').textContent = `${stageTitle} · ${payload.hostArtist}의 무대`
+    document.querySelector('#room-stage').textContent = payload.sampleStage ? stageTitle : `${stageTitle} · ${payload.hostArtist}의 무대`
+    if (payload.sampleStage) {
+      const back = document.querySelector('#arena-back')
+      back.href = '/stage-lobby#stage-samples-title'
+      back.textContent = '샘플 무대로 돌아가기'
+    }
     cards.replaceChildren(...payload.performances.map((performance, index) => {
       const article = node('article', undefined, 'creator-preview')
       const stage = node('div', undefined, 'stage-preview-space')
@@ -800,7 +877,7 @@ try {
   accountLink.href = accountHref(location.pathname + location.hash)
   if (!config.enabled) throw new Error('이 환경에서는 아직 스튜디오 연동을 사용할 수 없습니다.')
   if (roomId) await showArena()
-  else if (location.pathname === '/stage-lobby') await showStageLobby(config.showcaseId)
+  else if (location.pathname === '/stage-lobby') await showStageLobby(config.showcaseId, config.practiceEnabled)
   else {
     if (config.showcaseId) document.querySelector('#studio-showcase').replaceChildren(
       link('가상 경연 시연 보기', arenaUrl(config.showcaseId), 'button outline'),

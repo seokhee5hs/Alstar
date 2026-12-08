@@ -273,6 +273,44 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   assert.equal(practiceFinal.match.result.totalVotes, 0)
   assert.match(await (await call(`/matches/${trial.matchId}`, 'GET', a)).text(), /내 가상 매칭 · AI 심사 100%/)
 
+  const samplePath = `${uploads}/${aId}/sample-practice`
+  const sampleBody = (stageId: string) => JSON.stringify({ stageId })
+  assert.equal((await call(samplePath, 'POST', undefined, sampleBody('garden'))).status, 401)
+  assert.equal((await call(samplePath, 'POST', b, sampleBody('garden'))).status, 404)
+  assert.equal((await call(samplePath, 'POST', a, sampleBody('unknown'))).status, 400)
+  const sampleIds = new Set([trial.matchId])
+  const sampleRooms = []
+  for (const stageId of ['rooftop', 'desert', 'garden', 'aurora-vault']) {
+    const response = await call(samplePath, 'POST', a, sampleBody(stageId))
+    assert.equal(response.status, 200)
+    const { matchId } = await response.json()
+    assert.ok(!sampleIds.has(matchId))
+    sampleIds.add(matchId)
+    const path = `${studio}/contests/${matchId}`
+    const view = await (await call(path, 'GET', a)).json()
+    assert.equal(view.sampleStage, true)
+    assert.equal(view.stage.id, stageId)
+    assert.equal(view.match.rules.audienceWeightBps, 0)
+    assert.deepEqual(view.match.entries.map((entry: { sceneVersion: string }) => entry.sceneVersion),
+      [`stage-v1-${stageId}-natural`, `stage-v1-${stageId}-natural`])
+    assert.equal((await call(path, 'GET', b)).status, 404)
+    const retry = await (await call(samplePath, 'POST', a, sampleBody(stageId))).json()
+    assert.equal(retry.matchId, matchId)
+    sampleRooms.push({ path, matchId, opensAt: view.opensAt })
+  }
+  const afterSamples = await (await call(uploads, 'GET', a)).json()
+  assert.equal(afterSamples[0].status, 'WAITING')
+  assert.equal(afterSamples[0].stage.lighting, 'violet')
+  assert.equal(afterSamples[0].practiceId, trial.matchId)
+  assert.equal((await (await call(studio + '/contests')).json()).length, 1)
+  now = Math.max(...sampleRooms.map(({ opensAt }) => Date.parse(opensAt))) + 1001
+  for (const { path, matchId } of sampleRooms) {
+    const view = await (await call(path, 'GET', a)).json()
+    assert.equal(view.match.state, 'FINAL')
+    assert.equal(view.match.result.judging.assessments[0].criteria.length, 3)
+    assert.match(await (await call(`/matches/${matchId}`, 'GET', a)).text(), /멜로디 선명도/)
+  }
+
   const join = JSON.stringify({ hostId: aId })
   const paired = await (await call(`${uploads}/${bId}/join`, 'POST', b, join)).json()
   assert.equal(paired.status, 'MATCHED')
