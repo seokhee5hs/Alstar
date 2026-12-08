@@ -26,7 +26,7 @@ function escapeHtml(value: string) {
   })[char] ?? char)
 }
 
-export function renderPreview(match?: MatchView, simulation = false) {
+export function renderPreview(match?: MatchView, simulation = false, practice = false) {
   const result = match?.result
   const winner = match?.entries.find(entry => entry.slot === result?.winnerSlot)
   const judging = result?.judging
@@ -46,7 +46,7 @@ export function renderPreview(match?: MatchView, simulation = false) {
         <h2>${escapeHtml(entry.name)}</h2>
         ${standing ? `
           <div class="score"><strong>${percent.format(standing.scoreBps / 100)}</strong><span> / 100점</span></div>
-          <p class="votes">관객 ${number.format(standing.votes)}표</p>
+          ${audienceWeight > 0 ? `<p class="votes">관객 ${number.format(standing.votes)}표</p>` : ''}
         ` : ''}
         ${breakdown ? `
           <div class="score-components" aria-label="최종 점수 반영 내역">
@@ -59,10 +59,10 @@ export function renderPreview(match?: MatchView, simulation = false) {
               ${breakdown.judgeScoreBps === null ? '' : `
               <div><dt><i class="judge-dot"></i>${judgingLabel} ${points(breakdown.judgeScoreBps)}점 × ${points(judgingWeight)}%</dt>
                 <dd>${points(breakdown.judgingContributionBps)}점</dd></div>`}
-              <div><dt><i class="audience-dot"></i>${result?.totalVotes
+              ${audienceWeight > 0 ? `<div><dt><i class="audience-dot"></i>${result?.totalVotes
                 ? `득표율 ${points(breakdown.audienceShareBps)}%`
                 : `무투표 균등 배분 ${points(breakdown.audienceShareBps)}%`} × ${points(audienceWeight)}%</dt>
-                <dd>${points(breakdown.audienceContributionBps)}점</dd></div>
+                <dd>${points(breakdown.audienceContributionBps)}점</dd></div>` : ''}
             </dl>
           </div>
         ` : ''}
@@ -151,14 +151,14 @@ export function renderPreview(match?: MatchView, simulation = false) {
   </header>
   ${match ? `
   <h1>${winner ? `${escapeHtml(winner.name)} 승리` : result ? '무승부' : '두 아바타의 경연'}</h1>
-  <p class="summary">${result ? `${simulation ? '가상 경연 · 시연 투표 ' : '유효 투표 '}${number.format(result.totalVotes)}표 · 관객 ${points(audienceWeight)}% · ${judgingLabel} ${points(judgingWeight)}%` : stateLabels[match.state]}</p>
+  <p class="summary">${practice ? '내 가상 매칭 · AI 심사 100%' : result ? `${simulation ? '가상 경연 · 시연 투표 ' : '유효 투표 '}${number.format(result.totalVotes)}표 · 관객 ${points(audienceWeight)}% · ${judgingLabel} ${points(judgingWeight)}%` : stateLabels[match.state]}</p>
   <section class="artists" aria-label="경기 참가자">${cards}</section>
   ${result?.slots[0]?.breakdown ? `
   <aside class="method" aria-label="집계 기준">
     ${judging?.source === 'ai' ? `<p><strong>AI 심사 기준</strong> · ${escapeHtml(judging.model)} · ${judging.rubricVersion === recordedRubric
       ? '등록 음원의 우세 피치와 지속음 변동, 디지털 포화 비율을 분석했습니다. 반주가 포함된 경우 모델이 가장 뚜렷한 음을 추적합니다.'
       : '보컬의 음 높이를 추정하고, 기준 멜로디와 박자 및 음 유지 안정성을 비교했습니다.'}</p>` : ''}
-    <p>관객 반영점수는 유효표 득표율에 관객 배점을 곱해 계산합니다. ${result.totalVotes === 0 ? '유효표가 없어 관객 배점을 두 공연에 똑같이 나눴습니다. ' : ''}최종 점수는 반영점수를 합산한 뒤 소수 둘째 자리로 반올림합니다.</p>
+    ${audienceWeight > 0 ? `<p>관객 반영점수는 유효표 득표율에 관객 배점을 곱해 계산합니다. ${result.totalVotes === 0 ? '유효표가 없어 관객 배점을 두 공연에 똑같이 나눴습니다. ' : ''}최종 점수는 반영점수를 합산한 뒤 소수 둘째 자리로 반올림합니다.</p>` : ''}
   </aside>` : ''}
   <footer>
     <span>${judging?.source === 'ai' ? `${escapeHtml(judging.model)} · 음원 평가` : match.judging?.source === 'mock' ? '개발 예시 · 모의 심사 점수 적용' : '경기 기록'}</span>

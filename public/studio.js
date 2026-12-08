@@ -9,6 +9,9 @@ const errorText = {
   ACCOUNT_REQUIRED: '로그인한 계정이 필요합니다.',
   CREATIVE_CANDIDATE_ALREADY_SAVED: '이 시안 묶음에서는 이미 아바타를 한 개 저장했습니다.',
   STUDIO_PERFORMANCE_REMOVED: '내 공연에서 삭제된 항목입니다.',
+  STUDIO_PERFORMANCE_NOT_FOUND: '공연을 찾을 수 없습니다. 내 공연 목록을 새로고침해 주세요.',
+  STUDIO_ALREADY_MATCHED: '이미 경기 편성이 완료되었습니다. 경연 보기에서 확인할 수 있습니다.',
+  STUDIO_PRACTICE_UNAVAILABLE: '가상 상대를 준비 중입니다. 잠시 뒤 다시 시도해 주세요.',
   STAGE_LICENSE_REQUIRED: '이 무대의 이용권이 만료됐거나 사용 횟수를 모두 사용했습니다.',
   STAGE_IMAGE_TOO_LARGE: '무대 배경은 3MB까지 등록할 수 있습니다.',
   STAGE_IMAGE_FORMAT: 'JPG, PNG, WebP 배경을 선택해 주세요.',
@@ -29,7 +32,7 @@ const errorText = {
   STUDIO_FILE_TOO_LARGE: '이미지는 3MB, 음원은 12MB까지 등록할 수 있습니다.',
   STUDIO_WORKER_BUSY: '다른 공연을 분석 중입니다. 잠시 뒤 다시 시도해 주세요.',
   STUDIO_UPLOAD_LIMIT: '이 스튜디오에서 등록할 수 있는 공연은 최대 10개입니다.',
-  STUDIO_ALREADY_WAITING: '이미 대기 중인 공연이 있습니다.',
+  STUDIO_ALREADY_WAITING: '다른 공연이 대기 중입니다. 그 공연의 대기 신청을 취소한 뒤 다시 신청해 주세요.',
   STUDIO_CONTEST_NOT_FOUND: '경연을 찾을 수 없습니다.',
   BALLOT_ALREADY_CAST: '이미 이 경연에 투표했습니다.',
   VOTING_NOT_OPEN: '투표 가능 시간이 아닙니다.',
@@ -89,7 +92,7 @@ function row(title, description) {
   return { item, actions }
 }
 
-async function showStudio() {
+async function showStudio(practiceEnabled) {
   document.querySelector('#studio-page').hidden = false
   const form = document.querySelector('#performance-form')
   const image = document.querySelector('#draft-image')
@@ -166,6 +169,8 @@ async function showStudio() {
   const draftSong = document.querySelector('#draft-song')
   let draftTracks = []
   let previousPerformances, previousContests
+  let performanceRows = []
+  let listRevision = 0
   let uploading = false
 
   function setPreview(photo, recording, title, artist, motion, backdrop) {
@@ -306,81 +311,129 @@ async function showStudio() {
     }
   }
 
-  async function enter(performance, control) {
+  function applyPerformanceChange(performanceId, updated) {
+    // A poll that started before the mutation must never restore the old row.
+    listRevision++
+    const rows = updated ? performanceRows.map(item => item.id === performanceId ? { ...item, ...updated } : item)
+      : performanceRows.filter(item => item.id !== performanceId)
+    renderPerformances(rows)
+  }
+
+  async function runPerformanceAction(performance, control, pending, action) {
+    if (control.disabled) return
+    const label = control.textContent
+    control.textContent = pending
     control.disabled = true
+    performanceStatus.textContent = pending
     try {
-      const entry = await request(`${root}/performances/${performance.id}/enter`, { method: 'POST' })
-      performanceStatus.textContent = entry.matchId ? '경기가 편성됐습니다.' : '출전 신청을 접수했습니다. 다른 공연이 등록되면 편성됩니다.'
-      await Promise.all([loadPerformances(), loadContests()])
+      await action()
     } catch (error) {
       performanceStatus.textContent = error.message
+      void loadPerformances()
     } finally {
+      control.textContent = label
       control.disabled = false
     }
   }
 
+  function enter(performance, control) {
+    return runPerformanceAction(performance, control, '출전 신청 중…', async () => {
+      const entry = await request(`${root}/performances/${performance.id}/enter`, { method: 'POST' })
+      applyPerformanceChange(performance.id, entry)
+      performanceStatus.textContent = entry.matchId ? '경기가 편성됐습니다. 경연 보기에서 확인하세요.'
+        : '출전 신청을 접수했습니다. 다른 창작자가 신청하면 자동으로 편성됩니다.'
+      await Promise.all([loadPerformances(), loadContests()])
+    })
+  }
+
+  async function withdraw(performance, control) {
+    return runPerformanceAction(performance, control, '대기 취소 중…', async () => {
+      const entry = await request(`${root}/performances/${performance.id}/withdraw`, { method: 'POST' })
+      applyPerformanceChange(performance.id, entry)
+      performanceStatus.textContent = '대기 신청을 취소했습니다. 공연은 내 공연에 남아 있습니다.'
+      await loadPerformances()
+    })
+  }
+
+  function practice(performance, control) {
+    return runPerformanceAction(performance, control, '가상 상대 준비 중…', async () => {
+      const trial = await request(`${root}/performances/${performance.id}/practice`, { method: 'POST' })
+      applyPerformanceChange(performance.id, { practiceId: trial.matchId })
+      location.assign(arenaUrl(trial.matchId))
+    })
+  }
+
   const deleteDialog = document.querySelector('#remove-performance')
   function confirmRemoval(performance) {
+    if (deleteDialog.open) return Promise.resolve(false)
     deleteDialog.returnValue = 'cancel'
     document.querySelector('#remove-performance-copy').textContent = performance.matchId
       ? `「${performance.title}」을 내 공연에서 삭제합니다. 이미 편성된 경기와 공개 기록은 유지됩니다.`
       : `「${performance.title}」의 등록 파일을 삭제합니다. 대기 중인 출전 신청도 함께 취소됩니다.`
-    deleteDialog.showModal()
     return new Promise(resolve => {
       deleteDialog.addEventListener('close', () => resolve(deleteDialog.returnValue === 'remove'), { once: true })
+      deleteDialog.showModal()
     })
   }
 
   async function removePerformance(performance, control) {
     if (!await confirmRemoval(performance)) return
-    control.disabled = true
-    try {
-      const deleted = await request(`${root}/performances/${performance.id}`, { method: 'DELETE' })
+    await runPerformanceAction(performance, control, '공연 삭제 중…', async () => {
+      const deleted = await request(`${root}/performances/${performance.id}/remove`, { method: 'POST' })
+      applyPerformanceChange(performance.id, null)
       performanceStatus.textContent = deleted.retained ? '내 공연에서 삭제했습니다. 경기 기록은 유지됩니다.'
-        : '공연을 삭제했습니다.'
+        : '공연 파일과 대기 신청을 삭제했습니다.'
       if (savedPreviewId === performance.id) showInputs()
       await loadPerformances()
-    } catch (error) {
-      performanceStatus.textContent = error.message
-    } finally {
-      control.disabled = false
+    })
+  }
+
+  function renderPerformances(performances) {
+    const next = JSON.stringify(performances)
+    if (next === previousPerformances) return
+    previousPerformances = next
+    performanceRows = performances
+    if (!performances.length) {
+      performanceList.replaceChildren(node('p', account ? '등록한 공연이 여기에 표시됩니다.' : '로그인하면 내 아바타, 공연과 출전 기록을 볼 수 있습니다.', 'muted'))
+      return
     }
+    performanceList.replaceChildren(...performances.map(performance => {
+      const result = { WIN: '승리', LOSS: '패배', TIE: '무승부' }[performance.outcome]
+      const status = result ? `${result} · ${performance.scoreBps / 100}점`
+        : { READY: '출전 가능', WAITING: '신청 완료 · 상대 대기 중', MATCHED: '경기 편성 완료' }[performance.status]
+      const { item, actions } = row(performance.title, `${performance.artist} · ${Math.round(performance.durationMs / 1000)}초 · ${status}`)
+      const thumb = node('img', undefined, 'creator-thumbnail')
+      thumb.src = mediaUrl(performance.id, 'image')
+      thumb.alt = `${performance.artist} 아바타`
+      thumb.loading = 'lazy'
+      item.firstElementChild.prepend(thumb)
+      actions.append(button('미리보기', event => void preview(performance, event.currentTarget)))
+      const destroy = button('삭제', event => void removePerformance(performance, event.currentTarget), 'stage-danger')
+      destroy.setAttribute('aria-label', `${performance.title} 삭제`)
+      actions.append(destroy)
+      if (performance.outcome) actions.append(link('출전 결과 보기', resultUrl(performance.matchId), 'button primary'))
+      else if (performance.matchId) actions.append(link('경연 보기', arenaUrl(performance.matchId), 'button primary'))
+      else if (performance.status === 'WAITING') {
+        actions.append(button('대기 신청 취소', event => void withdraw(performance, event.currentTarget)))
+      } else if (performance.status === 'READY') {
+        if (!verificationRequired || account.emailVerified) actions.append(button('출전 신청', event => void enter(performance, event.currentTarget), 'primary'))
+        else actions.append(link('이메일 인증 후 출전', accountHref('/studio')))
+      }
+      if (performance.practiceId) actions.append(link('내 가상 경연 보기', arenaUrl(performance.practiceId)))
+      else if (practiceEnabled && !performance.matchId) {
+        actions.append(button('가상 상대와 시연', event => void practice(performance, event.currentTarget)))
+      }
+      return item
+    }))
   }
 
   async function loadPerformances() {
+    const revision = ++listRevision
     try {
       const performances = account ? await request(`${root}/performances`) : []
-      const next = JSON.stringify(performances)
-      if (next === previousPerformances) return
-      previousPerformances = next
-      if (!performances.length) {
-        performanceList.replaceChildren(node('p', account ? '등록한 공연이 여기에 표시됩니다.' : '로그인하면 내 아바타, 공연과 출전 기록을 볼 수 있습니다.', 'muted'))
-        return
-      }
-      performanceList.replaceChildren(...performances.map(performance => {
-        const result = { WIN: '승리', LOSS: '패배', TIE: '무승부' }[performance.outcome]
-        const status = result ? `${result} · ${performance.scoreBps / 100}점`
-          : { READY: 'AI 분석 완료', WAITING: '상대 대기 중', MATCHED: '경기 편성 완료' }[performance.status]
-        const { item, actions } = row(performance.title, `${performance.artist} · ${Math.round(performance.durationMs / 1000)}초 · ${status}`)
-        const thumb = node('img', undefined, 'creator-thumbnail')
-        thumb.src = mediaUrl(performance.id, 'image')
-        thumb.alt = `${performance.artist} 아바타`
-        thumb.loading = 'lazy'
-        item.firstElementChild.prepend(thumb)
-        actions.append(button('미리보기', event => void preview(performance, event.currentTarget)))
-        const destroy = button('삭제', event => void removePerformance(performance, event.currentTarget), 'stage-danger')
-        destroy.setAttribute('aria-label', `${performance.title} 삭제`)
-        actions.append(destroy)
-        if (performance.outcome) actions.append(link('출전 결과 보기', resultUrl(performance.matchId), 'button primary'))
-        else if (performance.matchId) actions.append(link('경연 보기', arenaUrl(performance.matchId), 'button primary'))
-        else if (performance.status === 'READY') {
-          if (!verificationRequired || account.emailVerified) actions.append(button('출전 신청', event => void enter(performance, event.currentTarget), 'primary'))
-          else actions.append(link('이메일 인증 후 출전', accountHref('/studio')))
-        }
-        return item
-      }))
+      if (revision === listRevision) renderPerformances(performances)
     } catch (error) {
-      performanceStatus.textContent = error.message
+      if (revision === listRevision) performanceStatus.textContent = error.message
     }
   }
 
@@ -522,7 +575,11 @@ async function showArena() {
   })
 
   function renderCards() {
-    if (payload.simulation) document.querySelector('#room-type').textContent = '가상 경연 시연 · 가상 창작자와 시연 투표'
+    if (payload.practice) {
+      document.querySelector('#room-type').textContent = '내 가상 매칭 · 개인 시연'
+      document.querySelector('#vote-title').textContent = 'AI 심사'
+      document.querySelector('#room-score-rule').textContent = 'AI 심사 100%'
+    } else if (payload.simulation) document.querySelector('#room-type').textContent = '가상 경연 시연 · 가상 창작자와 시연 투표'
     title.textContent = payload.performances.map(performance => performance.artist).join(' vs ')
     cards.replaceChildren(...payload.performances.map((performance, index) => {
       const article = node('article', undefined, 'creator-preview')
@@ -571,14 +628,19 @@ async function showArena() {
     const seconds = Math.max(0, Math.ceil((Date.parse(deadline) - Date.parse(match.serverTime)) / 1000))
     const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
     const lines = { PERFORMING: `두 공연을 감상하세요 · 투표 시작까지 ${time}`, VOTING: `투표 마감까지 ${time}`, TALLYING: '집계 중', FINAL: '최종 결과 발표' }
-    status.textContent = lines[match.state] ?? '공연 준비 중'
+    status.textContent = payload.practice && !match.result
+      ? (match.state === 'PERFORMING' ? `개인 시연 · 결과 발표까지 ${time}` : 'AI 심사 집계 중')
+      : lines[match.state] ?? '공연 준비 중'
     const key = [match.state, owner, receipt?.slot, voting].join()
     if (key === priorKey) return
     priorKey = key
     voteArea.replaceChildren()
     if (match.result) {
       const winner = match.entries.find(entry => entry.slot === match.result.winnerSlot)
-      voteArea.append(node('p', winner ? `${winner.name} 승리` : '무승부'), link('AI 심사와 관객 점수 보기', resultUrl(roomId), 'result-link'))
+      voteArea.append(node('p', winner ? `${winner.name} 승리` : '무승부'), link(payload.practice ? 'AI 심사 결과 보기'
+        : 'AI 심사와 관객 점수 보기', resultUrl(roomId), 'result-link'))
+    } else if (payload.practice) {
+      voteArea.append(node('p', 'AI 심사로만 진행하는 개인 시연입니다. 기존 출전 대기는 유지됩니다.', 'muted'))
     } else if (receipt) {
       const entry = match.entries.find(entry => entry.slot === receipt.slot)
       voteArea.append(node('p', `${entry.name}에 투표했습니다.`))
@@ -663,7 +725,7 @@ try {
     if (config.showcaseId) document.querySelector('#studio-showcase').replaceChildren(
       link('가상 경연 시연 보기', arenaUrl(config.showcaseId), 'button outline'),
     )
-    await showStudio()
+    await showStudio(config.practiceEnabled)
   }
 } catch (error) {
   document.querySelector('#studio-error').textContent = error.message

@@ -5,6 +5,8 @@ import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { createApi } from '../src/api.ts'
 import { issueSession, openDatabase } from '../src/db.ts'
+import { createMatchService } from '../src/matches.ts'
+import { createStudio } from '../src/studio.ts'
 
 function tone(hz: number) {
   const rate = 16000
@@ -37,7 +39,7 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const db = openDatabase(':memory:')
   let now = Date.UTC(2026, 0, 1)
   const verification = new Map<string, string>()
-  const server = createApi(db, () => now, undefined, false, true, {
+  const server = createApi(db, () => now, undefined, true, true, {
     async send(address, purpose, token) {
       if (purpose === 'verify-email') verification.set(address, token)
     },
@@ -203,7 +205,11 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const temporary = await (await call(`${uploads}/${queuedId}/enter`, 'POST', a)).json()
   assert.equal(temporary.status, 'WAITING')
   assert.equal((await call(`${uploads}/${queuedId}`, 'DELETE', b)).status, 404)
-  const dropped = await call(`${uploads}/${queuedId}`, 'DELETE', a)
+  const withdrawn = await (await call(`${uploads}/${queuedId}/withdraw`, 'POST', a)).json()
+  assert.equal(withdrawn.status, 'READY')
+  assert.equal((await call(`${uploads}/${queuedId}/audio`, 'GET', a)).status, 200)
+  assert.equal((await (await call(`${uploads}/${queuedId}/enter`, 'POST', a)).json()).status, 'WAITING')
+  const dropped = await call(`${uploads}/${queuedId}/remove`, 'POST', a)
   assert.equal(dropped.status, 200)
   assert.deepEqual(await dropped.json(), { retained: false })
   assert.equal((await call(`${uploads}/${queuedId}/audio`, 'GET', a)).status, 404)
@@ -211,6 +217,47 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const waiting = await (await call(`${uploads}/${aId}/enter`, 'POST', a)).json()
   assert.equal(waiting.status, 'WAITING')
   assert.equal((await call(`${uploads}/${aId}/image`)).status, 404)
+
+  const copyForShowcase = (source: string, name: string) => {
+    const id = randomUUID()
+    db.prepare(`
+      INSERT INTO studio_performances (id, owner_id, artist_name, title, duration_ms, image, audio,
+        audio_sha, analysis_json, created_at)
+      SELECT ?, ?, ?, title, duration_ms, image, audio, audio_sha, analysis_json, created_at
+      FROM studio_performances WHERE id = ?
+    `).run(id, 'showcase-fixture-' + name, name, source)
+    return id
+  }
+  const samples = createStudio(db, createMatchService(db, () => now), () => now)
+  const showcase = samples.createShowcase(copyForShowcase(aId, 'Aurora'), copyForShowcase(bId, 'Nova'))
+  const simulate = await call(`${uploads}/${aId}/practice`, 'POST', a)
+  assert.equal(simulate.status, 200)
+  const trial = await simulate.json()
+  const privateRoom = `${studio}/contests/${trial.matchId}`
+  assert.equal((await call(privateRoom)).status, 404)
+  assert.equal((await call(`/matches/${trial.matchId}`, 'GET', b)).status, 404)
+  assert.equal((await call(`/api/v1/matches/${trial.matchId}`, 'GET', b)).status, 404)
+  const practice = await (await call(privateRoom, 'GET', a)).json()
+  assert.equal(practice.practice, true)
+  assert.equal(practice.match.rules.audienceWeightBps, 0)
+  assert.deepEqual(practice.performances.map((performance: { artist: string }) => performance.artist), ['Artist One', 'Nova'])
+  const practiceMedia = `${uploads}/${practice.performances[0].id}/audio`
+  assert.equal((await call(practiceMedia)).status, 404)
+  assert.equal((await call(practiceMedia, 'GET', a)).status, 200)
+  const library = await (await call(uploads, 'GET', a)).json()
+  assert.deepEqual(library.map((performance: { id: string }) => performance.id), [aId])
+  assert.equal(library[0].status, 'WAITING')
+  assert.equal(library[0].practiceId, trial.matchId)
+  assert.equal((await (await call(`${uploads}/${aId}/practice`, 'POST', a)).json()).matchId, trial.matchId)
+  const publicRooms = await (await call(studio + '/contests')).json()
+  assert.deepEqual(publicRooms.map((room: { match: { id: string } }) => room.match.id), [showcase])
+  assert.equal((await call(`/api/v1/matches/${trial.matchId}/ballots`, 'POST', a, '{"slot":1}')).status, 409)
+  now = Date.parse(practice.opensAt) + 1001
+  const practiceFinal = await (await call(privateRoom, 'GET', a)).json()
+  assert.equal(practiceFinal.match.state, 'FINAL')
+  assert.equal(practiceFinal.match.result.totalVotes, 0)
+  assert.match(await (await call(`/matches/${trial.matchId}`, 'GET', a)).text(), /내 가상 매칭 · AI 심사 100%/)
+
   const paired = await (await call(`${uploads}/${bId}/enter`, 'POST', b)).json()
   assert.equal(paired.status, 'MATCHED')
   const id = paired.matchId

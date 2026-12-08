@@ -23,7 +23,7 @@ const previewRoute = /^\/matches\/([0-9a-f-]{36})$/
 const publicMatch = /^\/api\/v1\/matches\/([0-9a-f-]{36})(\/ballots(?:\/me)?)?$/
 const demoCommand = /^\/api\/v1\/demo\/matches\/([0-9a-f-]{36})\/(open-voting|finalize)$/
 const studioPerformance = /^\/api\/v1\/studio\/performances\/([0-9a-fA-F-]{36})$/
-const studioEntry = /^\/api\/v1\/studio\/performances\/([0-9a-fA-F-]{36})\/enter$/
+const studioAction = /^\/api\/v1\/studio\/performances\/([0-9a-fA-F-]{36})\/(enter|withdraw|remove|practice)$/
 const studioMedia = /^\/api\/v1\/studio\/performances\/([0-9a-fA-F-]{36})\/(image|audio)$/
 const studioContest = /^\/api\/v1\/studio\/contests\/([0-9a-f-]{36})$/
 const adminMatch = /^\/api\/v1\/admin\/matches\/([0-9a-f-]{36})\/commands$/
@@ -90,7 +90,11 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
       const adminRoute = adminMatch.exec(path)
 
       const preview = previewRoute.exec(path)
-      const matchId = preview?.[1] ?? publicRoute?.[1]
+      const matchId = preview?.[1] ?? publicRoute?.[1] ?? (path === '/result' ? previewMatchId : undefined)
+      if (matchId && !studio && db.prepare('SELECT 1 FROM studio_practice_matches WHERE match_id = ?').get(matchId)) {
+        throw new DomainError(404, 'STUDIO_CONTEST_NOT_FOUND')
+      }
+      const privatePractice = matchId && studio?.requireContestAccess(matchId, accounts.identify(request)?.actor)
       if (matchId) studio?.sync(matchId)
       if (method === 'GET' && await serveWebsite(path, response, request.headers.range)) return
       if (method === 'GET' && (path === '/result' || preview)) {
@@ -100,7 +104,7 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
         })
-        return response.end(renderPreview(match, id ? studio?.isShowcase(id) : false))
+        return response.end(renderPreview(match, id ? studio?.isShowcase(id) : false, Boolean(privatePractice)))
       }
       if (method === 'GET' && path === '/api/v1/account') {
         return respond(response, 200, { account: accounts.identify(request)?.account ?? null, mailAvailable: Boolean(mail), verificationRequired })
@@ -144,7 +148,7 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
         }
       }
       if (method === 'GET' && path === '/api/v1/studio/config') {
-        return respond(response, 200, { enabled: studioEnabled, showcaseId: studio?.showcaseId() ?? null })
+        return respond(response, 200, { enabled: studioEnabled, showcaseId: studio?.showcaseId() ?? null, practiceEnabled: demoEnabled && Boolean(studio?.showcaseId()) })
       }
       if (stages && path.startsWith('/api/v1/studio/stages')) {
         const asset = /^\/api\/v1\/studio\/stages\/([a-fA-F0-9-]{36})\/image$/.exec(path)?.[1]
@@ -207,10 +211,18 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
           requireSameOriginAction()
           return respond(response, 200, studio.remove(performanceId, accounts.requireAccount(request)))
         }
-        const entry = studioEntry.exec(path)?.[1]
-        if (method === 'POST' && entry) {
+        const action = studioAction.exec(path)
+        if (method === 'POST' && action?.[1]) {
           requireSameOriginAction()
-          return respond(response, 200, studio.enter(entry, competitionAccount()))
+          const id = action[1]
+          switch (action[2]) {
+            case 'enter': return respond(response, 200, studio.enter(id, competitionAccount()))
+            case 'withdraw': return respond(response, 200, studio.withdraw(id, accounts.requireAccount(request)))
+            case 'remove': return respond(response, 200, studio.remove(id, accounts.requireAccount(request)))
+            case 'practice':
+              if (!demoEnabled) throw new DomainError(404, 'ROUTE_NOT_FOUND')
+              return respond(response, 200, studio.practice(id, accounts.requireAccount(request)))
+          }
         }
         const media = studioMedia.exec(path)
         if (method === 'GET' && media?.[1]) {
@@ -249,6 +261,7 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
       }
       if (method === 'POST' && publicRoute?.[1] && publicRoute[2] === '/ballots') {
         requireSameOriginAction()
+        if (privatePractice) throw new DomainError(409, 'STUDIO_PRACTICE_NO_BALLOTS')
         const actor = competitionAccount()
         const { slot } = await readJson(request, ballotInput)
         const result = matches.castBallot(publicRoute[1], actor, slot)

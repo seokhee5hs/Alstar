@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import type { IncomingMessage } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -40,6 +40,14 @@ const validationCodes = z.enum([
   'STUDIO_AUDIO_DURATION', 'STUDIO_AUDIO_SILENT', 'STUDIO_AUDIO_NO_MELODY',
 ])
 type Analysis = z.infer<typeof analysis>
+type Practice = {
+  match_id: string
+  original_id: string
+  participant_copy_id: string
+  opponent_copy_id: string
+  opponent_original_id: string
+}
+
 type PerformanceRow = {
   id: string
   owner_id: string
@@ -200,17 +208,18 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
 
   function own(id: string, actor: Actor) {
     const row = find(id)
-    if (!row || row.owner_id !== actor.userId) throw new DomainError(404, 'STUDIO_PERFORMANCE_NOT_FOUND')
+    if (!row || row.owner_id !== actor.userId || (row.match_id && practiceMatch(row.match_id))) throw new DomainError(404, 'STUDIO_PERFORMANCE_NOT_FOUND')
     return row
   }
 
   function requireCapacity(actor: Actor) {
-    const count = db.prepare('SELECT count(*) AS count FROM studio_performances WHERE owner_id = ?')
+    const count = db.prepare(`SELECT count(*) AS count FROM studio_performances p WHERE owner_id = ?
+      AND NOT EXISTS (SELECT 1 FROM studio_practice_matches q WHERE q.participant_copy_id = p.id)`)
       .get(actor.userId)?.count as number
     if (count >= uploadLimit) throw new DomainError(409, 'STUDIO_UPLOAD_LIMIT')
   }
 
-  function pair(first: PerformanceRow, second: PerformanceRow, now: number) {
+  function pair(first: PerformanceRow, second: PerformanceRow, now: number, practice = false) {
     const entries = [matchEntry(first), matchEntry(second)] as const
     const a = analysis.parse(JSON.parse(first.analysis_json))
     const b = analysis.parse(JSON.parse(second.analysis_json))
@@ -220,7 +229,8 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
     const sourceHash = hash(`${a.audioSha256}:${b.audioSha256}`)
     const input = matchInput.parse({
       entries,
-      rules: { version: 'studio-50-50-v1', voteSeconds: contestVoteSeconds, audienceWeightBps: 5000 },
+      rules: practice ? { version: 'studio-practice-ai-v1', voteSeconds: 1, audienceWeightBps: 0 }
+        : { version: 'studio-50-50-v1', voteSeconds: contestVoteSeconds, audienceWeightBps: 5000 },
       judging: {
         source: 'ai', model: 'CREPE Tiny', rubricVersion: recordedRubric,
         inputVersion: `studio-${sourceHash.slice(0, 24)}`, audioSha256: sourceHash, modelSha256: a.modelSha256,
@@ -232,12 +242,18 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
       },
     })
     const { id } = matches.create(input, operator)
-    matches.command(id, operator, 'start', '사용자 공연 두 건 경연 편성')
-    const clockWindow = now + 15_000 + first.duration_ms + second.duration_ms
+    matches.command(id, operator, 'start', practice ? '개인 가상 상대 시연 편성' : '사용자 공연 두 건 경연 편성')
+    const clockWindow = now + (practice ? 0 : 15_000) + first.duration_ms + second.duration_ms
     db.prepare('INSERT INTO studio_matches VALUES (?, ?)').run(id, clockWindow)
-    const update = db.prepare('UPDATE studio_entries SET match_id = ?, slot = ? WHERE performance_id = ?')
-    update.run(id, 1, first.id)
-    update.run(id, 2, second.id)
+    if (practice) {
+      const insert = db.prepare('INSERT INTO studio_entries (performance_id, owner_id, entered_at, match_id, slot) VALUES (?, ?, ?, ?, ?)')
+      insert.run(first.id, first.owner_id, now, id, 1)
+      insert.run(second.id, second.owner_id, now, id, 2)
+    } else {
+      const update = db.prepare('UPDATE studio_entries SET match_id = ?, slot = ? WHERE performance_id = ?')
+      update.run(id, 1, first.id)
+      update.run(id, 2, second.id)
+    }
     return id
   }
 
@@ -254,11 +270,38 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
     return scheduledOpenAt
   }
 
+  function practiceMatch(id: string) {
+    return db.prepare('SELECT * FROM studio_practice_matches WHERE match_id = ?').get(id) as Practice | undefined
+  }
+
+  function requireContestAccess(id: string, viewer?: Actor) {
+    const practice = practiceMatch(id)
+    if (practice && (!viewer || find(practice.original_id)?.owner_id !== viewer.userId)) {
+      throw new DomainError(404, 'STUDIO_CONTEST_NOT_FOUND')
+    }
+    return practice
+  }
+
+  function cloneForPractice(source: PerformanceRow, owner: string, name: string, now: number) {
+    const id = randomUUID()
+    // Practice references the immutable originals for playback instead of duplicating the media.
+    db.prepare(`
+      INSERT INTO studio_performances
+        (id, owner_id, artist_name, title, duration_ms, image, audio, audio_sha, analysis_json, created_at)
+      VALUES (?, ?, ?, ?, ?, X'', X'', ?, ?, ?)
+    `).run(id, owner, name, source.title, source.duration_ms, source.audio_sha, source.analysis_json, now)
+    if (source.creative_json) {
+      db.prepare('INSERT INTO studio_performance_creative VALUES (?, ?)').run(id, source.creative_json)
+    }
+    return find(id)!
+  }
+
   function isShowcase(id: string) {
     return Boolean(db.prepare('SELECT 1 FROM studio_showcases WHERE match_id = ?').get(id))
   }
 
   function contest(id: string, viewer?: Actor) {
+    const practice = requireContestAccess(id, viewer)
     const opening = sync(id)
     if (opening === undefined) throw new DomainError(404, 'STUDIO_CONTEST_NOT_FOUND')
     const rows = db.prepare(`
@@ -268,7 +311,8 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
     return {
       match: matches.readMatch(id),
       opensAt: new Date(opening).toISOString(),
-      simulation: isShowcase(id),
+      simulation: Boolean(practice) || isShowcase(id),
+      practice: Boolean(practice),
       viewerIsParticipant: viewer ? rows.some(row => row.owner_id === viewer.userId) : false,
       performances: rows.map(row => ({ ...summary(row), slot: row.slot })),
     }
@@ -279,6 +323,7 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
     contest,
 
     isShowcase,
+    requireContestAccess,
 
     showcaseId() {
       return db.prepare('SELECT match_id FROM studio_showcases ORDER BY rowid DESC LIMIT 1').get()?.match_id as string | undefined
@@ -306,14 +351,17 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
         SELECT ${columns} FROM studio_performances p LEFT JOIN studio_entries e ON e.performance_id = p.id
         WHERE p.owner_id = ? AND NOT EXISTS (
           SELECT 1 FROM studio_removed_performances r WHERE r.performance_id = p.id
-        ) ORDER BY p.created_at DESC
+        ) AND NOT EXISTS (SELECT 1 FROM studio_practice_matches q WHERE q.participant_copy_id = p.id)
+        ORDER BY p.created_at DESC
       `).all(actor.userId) as PerformanceRow[]).map(row => {
-        if (!row.match_id) return summary(row)
+        const practiceId = db.prepare('SELECT match_id FROM studio_practice_matches WHERE original_id = ?')
+          .get(row.id)?.match_id as string | undefined
+        if (!row.match_id) return { ...summary(row), practiceId }
         sync(row.match_id)
         const match = matches.readMatch(row.match_id)
         const score = match.result?.slots.find(slot => slot.slot === row.slot)
         return {
-          ...summary(row), matchState: match.state,
+          ...summary(row), practiceId, matchState: match.state,
           outcome: match.result ? match.result.winnerSlot === null ? 'TIE'
             : match.result.winnerSlot === row.slot ? 'WIN' : 'LOSS' : null,
           scoreBps: score?.scoreBps ?? null,
@@ -322,7 +370,9 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
     },
 
     contests() {
-      const ids = db.prepare('SELECT match_id FROM studio_matches ORDER BY vote_opens_at DESC LIMIT 30').all()
+      const ids = db.prepare(`SELECT m.match_id FROM studio_matches m
+        WHERE NOT EXISTS (SELECT 1 FROM studio_practice_matches p WHERE p.match_id = m.match_id)
+        ORDER BY m.vote_opens_at DESC LIMIT 30`).all()
       return ids.map(row => contest(row.match_id as string))
     },
 
@@ -383,6 +433,39 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
       })
     },
 
+    withdraw(id: string, actor: Actor) {
+      return writeTransaction(db, () => {
+        const row = own(id, actor)
+        if (removed(id)) throw new DomainError(409, 'STUDIO_PERFORMANCE_REMOVED')
+        if (row.match_id) throw new DomainError(409, 'STUDIO_ALREADY_MATCHED')
+        db.prepare('DELETE FROM studio_entries WHERE performance_id = ? AND match_id IS NULL').run(id)
+        return summary(own(id, actor))
+      })
+    },
+
+    practice(id: string, actor: Actor) {
+      return writeTransaction(db, () => {
+        const original = own(id, actor)
+        if (removed(id)) throw new DomainError(409, 'STUDIO_PERFORMANCE_REMOVED')
+        const existing = db.prepare('SELECT match_id FROM studio_practice_matches WHERE original_id = ?').get(id)
+        if (existing) return { matchId: existing.match_id as string }
+        const reference = db.prepare(`
+          SELECT e.performance_id FROM studio_showcases s
+          JOIN studio_entries e ON e.match_id = s.match_id AND e.slot = 2
+          ORDER BY s.rowid DESC LIMIT 1
+        `).get()
+        const opponent = reference && find(reference.performance_id as string)
+        if (!opponent) throw new DomainError(503, 'STUDIO_PRACTICE_UNAVAILABLE')
+        const now = clock()
+        const first = cloneForPractice(original, actor.userId, original.artist_name, now)
+        const second = cloneForPractice(opponent, 'studio-system-practice', opponent.artist_name, now)
+        const matchId = pair(first, second, now, true)
+        db.prepare('INSERT INTO studio_practice_matches VALUES (?, ?, ?, ?, ?)')
+          .run(matchId, id, first.id, second.id, opponent.id)
+        return { matchId }
+      })
+    },
+
     enter(id: string, actor: Actor) {
       return writeTransaction(db, () => {
         const row = own(id, actor)
@@ -408,9 +491,14 @@ export function createStudio(db: DatabaseSync, matches: ReturnType<typeof create
       if (!row || (!row.match_id && row.owner_id !== actor?.userId)) {
         throw new DomainError(404, 'STUDIO_PERFORMANCE_NOT_FOUND')
       }
+      const practice = row.match_id ? requireContestAccess(row.match_id, actor) : undefined
+      const source = practice
+        ? practice.participant_copy_id === id ? practice.original_id : practice.opponent_original_id
+        : id
       const item = kind === 'image'
-        ? db.prepare('SELECT image AS bytes FROM studio_performances WHERE id = ?').get(id)
-        : db.prepare('SELECT audio AS bytes FROM studio_performances WHERE id = ?').get(id)
+        ? db.prepare('SELECT image AS bytes FROM studio_performances WHERE id = ?').get(source)
+        : db.prepare('SELECT audio AS bytes FROM studio_performances WHERE id = ?').get(source)
+      if (!item) throw new DomainError(404, 'STUDIO_PERFORMANCE_NOT_FOUND')
       return Buffer.from(item?.bytes as Uint8Array)
     },
   }

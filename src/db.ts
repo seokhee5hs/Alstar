@@ -144,6 +144,13 @@ export function openDatabase(path = process.env.DATABASE_PATH ?? 'data/alter-sta
       match_id TEXT PRIMARY KEY REFERENCES matches(id),
       vote_opens_at INTEGER NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS studio_practice_matches (
+      match_id TEXT PRIMARY KEY REFERENCES studio_matches(match_id),
+      original_id TEXT NOT NULL UNIQUE,
+      participant_copy_id TEXT NOT NULL UNIQUE REFERENCES studio_performances(id),
+      opponent_copy_id TEXT NOT NULL UNIQUE REFERENCES studio_performances(id),
+      opponent_original_id TEXT NOT NULL REFERENCES studio_performances(id)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS studio_showcases (
       match_id TEXT PRIMARY KEY REFERENCES studio_matches(match_id)
     ) STRICT;
