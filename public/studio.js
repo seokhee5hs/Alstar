@@ -95,6 +95,7 @@ function row(title, description) {
 
 async function showStudio(practiceEnabled) {
   document.querySelector('#studio-page').hidden = false
+  document.getElementById(location.hash.slice(1))?.scrollIntoView()
   const form = document.querySelector('#performance-form')
   const image = document.querySelector('#draft-image')
   const audio = document.querySelector('#draft-audio')
@@ -532,10 +533,12 @@ async function showStageLobby(showcaseId) {
   const picker = document.querySelector('#guest-picker')
   const select = document.querySelector('#guest-performance')
   const back = '/stage-lobby'
-  if (showcaseId) document.querySelector('#stage-lobby-page .studio-heading').append(link('공유 무대 시연 보기', arenaUrl(showcaseId)))
+  if (showcaseId) document.querySelector('#stage-lobby-links').append(link('공유 무대 시연 보기', arenaUrl(showcaseId)))
   if (!account) {
     refreshButton.hidden = true
-    list.append(node('p', '로그인하면 다른 아티스트가 열어 둔 무대에 참가할 수 있습니다.', 'muted'), link('로그인', accountHref(back)))
+    const actions = node('div', undefined, 'actions')
+    actions.append(link('회원가입', accountHref(back, 'register'), 'button primary'), link('로그인', accountHref(back)))
+    list.append(node('p', '로그인하면 다른 아티스트가 열어 둔 무대에 참가할 수 있습니다.', 'muted'), actions)
     return
   }
 
