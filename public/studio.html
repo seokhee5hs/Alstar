@@ -24,6 +24,19 @@
     <div id="studio-account-notice" class="studio-account-notice" hidden></div>
     <section id="creative-workbench" class="panel creator-panel creative-workbench" aria-labelledby="creative-title" hidden>
       <div class="section-head"><h2 id="creative-title">AI 창작 도구</h2><span id="creative-balance" class="muted" aria-live="polite"></span></div>
+      <details class="stage-listing-form" id="google-generator-settings">
+        <summary>Google 생성 · API 키 입력</summary>
+        <form id="google-key-form" class="stack-form" autocomplete="off">
+          <label for="google-api-key">Google AI Studio API 키</label>
+          <input id="google-api-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200" aria-describedby="google-key-help">
+          <p class="muted" id="google-key-help">키는 이 페이지에서만 유지됩니다. Google 계정의 모델 권한과 사용량에 따라 비용이 발생할 수 있습니다.</p>
+          <div class="actions">
+            <button class="button outline" type="submit">이 탭에서 Google 사용</button>
+            <button class="button outline" id="clear-google-key" type="button" hidden>키 지우기</button>
+          </div>
+          <p class="muted" id="google-key-status" role="status">현재 무료 로컬 생성 엔진 사용 중</p>
+        </form>
+      </details>
       <div class="creative-tabs" aria-label="창작 도구 선택">
         <button class="button outline" data-creative-tab="avatars" type="button" aria-pressed="true">아바타 생성</button>
         <button class="button outline" data-creative-tab="music" type="button" aria-pressed="false">수노 · 음원 생성</button>
@@ -31,7 +44,7 @@
         <button class="button outline" data-creative-tab="stage" type="button" aria-pressed="false">무대 꾸미기</button>
       </div>
       <section class="creative-panel" id="creative-avatars" aria-label="아바타 생성">
-        <p class="muted">서버의 무료 이미지 모델이 프롬프트로 2D 아바타 시안 3개를 만듭니다. 기본 토큰은 차감되지 않습니다.</p>
+        <p class="muted" id="avatar-engine">서버의 무료 이미지 모델이 프롬프트로 2D 아바타 시안 3개를 만듭니다. 기본 토큰은 차감되지 않습니다.</p>
         <form id="avatar-generate" class="stack-form">
           <label for="avatar-prompt">아바타 프롬프트</label>
           <textarea id="avatar-prompt" name="prompt" minlength="3" maxlength="400" placeholder="예: 차분한 신스팝 가수, 웨이브 헤어와 코발트 의상" required></textarea>
@@ -70,7 +83,7 @@
         </form>
       </section>
       <section class="creative-panel" id="creative-music" aria-label="수노 음원 생성" hidden>
-        <p class="muted">무료 생성 엔진 Magenta가 장르와 분위기를 반영해 멜로디를 만들고, 반주 WAV로 저장합니다. 기본 토큰은 차감되지 않습니다.</p>
+        <p class="muted" id="music-engine">무료 생성 엔진 Magenta가 장르와 분위기를 반영해 멜로디를 만들고, 반주 WAV로 저장합니다. 기본 토큰은 차감되지 않습니다.</p>
         <form id="music-generate" class="stack-form">
           <label for="music-title">곡 제목</label><input id="music-title" name="title" maxlength="48" required>
           <label for="music-prompt">음원 프롬프트</label>

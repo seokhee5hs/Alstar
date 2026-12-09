@@ -141,6 +141,12 @@ SMTP 설정이 없으면 가입과 로그인은 가능하지만 인증 메일과
 - **수노** — 서버의 Magenta Basic RNN이 멜로디를 생성하고, 장르·BPM·길이에 맞춰 8–30초 반주 WAV로 저장합니다. 미리 듣거나 현재 공연에 바로 적용할 수 있습니다. 보컬과 가사는 생성 범위에서 제외됩니다. [Magenta MusicRNN](https://github.com/magenta/magenta-js/tree/master/music#musicrnn)
 
 아바타와 음원 생성에는 계정 토큰, 외부 API 키 또는 서비스 구독이 필요하지 않습니다. `npm run studio:setup`은 모델을 설치하고 파일 해시를 확인합니다. 기존 모델 환경에 생성 모델만 추가하려면 `bash scripts/setup-generators.sh`를 실행합니다. 기본 이미지 실행 파일은 Ubuntu 24.04 호환 Linux x86-64용입니다. 다른 플랫폼에서는 호환되는 `stable-diffusion.cpp` 실행 파일의 경로를 `ALTER_STAGE_DIFFUSION_CLI`로 지정합니다.
+
+### Google API 키로 생성
+
+HTTPS 스튜디오의 **Google 생성 · API 키 입력**에서 Google AI Studio 키를 입력하고 **이 탭에서 Google 사용**을 선택합니다. 아바타 시안은 Gemini 3.1 Flash Image, **수노** 메뉴의 음원은 Lyria 3 Clip이 생성합니다. 장르와 BPM은 목표로 전달되며, MP3는 선택한 공연 길이로 다듬어 보관합니다. Google 프로젝트에 모델 접근 권한이 필요하며 사용량은 해당 프로젝트의 할당량 및 결제 정책을 따릅니다. [Google AI Studio 키](https://aistudio.google.com/apikey) · [Google 음악 생성 모델](https://ai.google.dev/gemini-api/docs/music-generation)
+
+키는 현재 페이지의 메모리에만 유지하고, 생성 요청에서만 서버에 전달합니다. 서버는 키를 Google 요청에 사용한 뒤 저장하지 않습니다. **키 지우기** 또는 새로고침 후 새 요청은 무료 로컬 생성으로 돌아갑니다. 이미 시작한 작업은 끝까지 진행되며 만든 이미지와 음원은 보관함에서 다시 사용할 수 있습니다. 프록시를 쓰는 Node.js 24 환경에서는 필요 시 `NODE_USE_ENV_PROXY=1`을 설정합니다.
 - **안무** — 프롬프트와 BPM으로 2D 사진에 적용하는 움직임 프리셋을 제안합니다. 선택한 안무는 공연 등록 시 함께 고정됩니다.
 
 이미지와 음원은 직접 업로드하는 방식과 생성한 항목을 혼합할 수 있습니다. 공개 권한을 가진 파일만 등록할 수 있는 확인 절차를 유지합니다. 이미 등록한 공연은 등록할 당시의 아바타 스타일과 안무를 사용합니다.

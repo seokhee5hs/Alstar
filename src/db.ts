@@ -95,6 +95,10 @@ export function openDatabase(path = process.env.DATABASE_PATH ?? 'data/alter-sta
       png BLOB NOT NULL,
       PRIMARY KEY (job_id, candidate)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS studio_generated_tracks (
+      job_id TEXT PRIMARY KEY REFERENCES studio_creative_jobs(id),
+      mp3 BLOB NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS studio_avatars (
       id TEXT PRIMARY KEY,
       account_id TEXT NOT NULL REFERENCES accounts(id),

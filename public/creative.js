@@ -25,6 +25,13 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   const batchForm = el('avatar-pick')
   const avatarForm = el('avatar-style')
   const avatarGenerate = el('avatar-generate')
+  const musicGenerate = el('music-generate')
+  const keyInput = el('google-api-key')
+  const keyStatus = el('google-key-status')
+  const avatarEngine = el('avatar-engine')
+  const musicEngine = el('music-engine')
+  const localAvatarCopy = avatarEngine.textContent
+  const localMusicCopy = musicEngine.textContent
   const selections = { avatar: '', music: '', motion: '' }
   let library = await request(base)
   let batch = library.lastBatch
@@ -32,6 +39,34 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   let avatarPhoto
   let motionPreview
   let currentTab
+  let googleKey = ''
+
+  function selectGoogleKey(value) {
+    googleKey = value
+    keyInput.value = ''
+    keyStatus.textContent = value ? 'Google 생성 선택됨 · 모델 권한은 생성 요청에서 확인됩니다.' : '현재 무료 로컬 생성 엔진 사용 중'
+    el('clear-google-key').hidden = !value
+    avatarEngine.textContent = value ? 'Google Gemini 이미지 모델이 2D 아바타 시안 3개를 각각 생성합니다.' : localAvatarCopy
+    musicEngine.textContent = value ? 'Google Lyria가 MP3를 생성합니다. 장르와 BPM은 목표이며, 선택한 길이로 다듬어 저장합니다.' : localMusicCopy
+    musicGenerate.querySelector('button[type=submit]').textContent = value ? 'Google Lyria로 음원 생성' : '무료 음원 생성'
+    for (const form of [avatarGenerate, musicGenerate]) form.dispatchEvent(new Event('input'))
+  }
+
+  el('google-key-form').addEventListener('submit', event => {
+    event.preventDefault()
+    if (!window.isSecureContext) {
+      keyStatus.textContent = 'Google API 키는 HTTPS 주소에서 입력해 주세요.'
+      return
+    }
+    const value = keyInput.value.trim()
+    if (!/^[A-Za-z0-9._-]{16,200}$/.test(value)) {
+      keyStatus.textContent = 'Google AI Studio에서 발급받은 API 키를 확인해 주세요.'
+      return
+    }
+    selectGoogleKey(value)
+  })
+  el('clear-google-key').addEventListener('click', () => selectGoogleKey(''))
+  window.addEventListener('pagehide', () => selectGoogleKey(''))
 
   function chooseTab(tab) {
     for (const button of panel.querySelectorAll('[data-creative-tab]')) {
@@ -149,8 +184,8 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     drawLibrary()
   }
 
-  function post(path, body) {
-    return request(base + path, { method: 'POST', body })
+  function post(path, body, key) {
+    return request(base + path, { method: 'POST', body, googleKey: key })
   }
 
   function formAction(form, handler) {
@@ -176,14 +211,19 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     })
   }
 
-  async function applyGeneratedAvatars(result) {
+  async function waitForGeneration(result, path) {
     const deadline = Date.now() + 435_000
-    if (result.state === 'generating') status.textContent = 'AI가 새 아바타 시안 3장을 생성 중입니다. 서버 성능에 따라 몇 분 걸릴 수 있습니다.'
     while (result.state === 'generating' && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 2500))
-      result = await request(`${base}/avatars/jobs/${result.id}`)
+      result = await request(base + path(result.id))
     }
-    if (result.state !== 'complete') throw new Error('아바타 생성에 실패했습니다. 다시 시도해 주세요.')
+    if (result.state !== 'complete') throw new Error('생성 작업을 마치지 못했습니다. 다시 시도해 주세요.')
+    return result
+  }
+
+  async function applyGeneratedAvatars(result) {
+    if (result.state === 'generating') status.textContent = 'AI가 아바타 시안 3장을 생성하고 있습니다. 몇 분 걸릴 수 있습니다.'
+    result = await waitForGeneration(result, id => `/avatars/jobs/${id}`)
     batch = result.batch
     batchSaved = false
     updateTokens(result.tokens)
@@ -192,7 +232,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   }
 
   formAction(avatarGenerate, async ({ prompt }, id) => {
-    await applyGeneratedAvatars(await post('/avatars/generate', { id, prompt }))
+    await applyGeneratedAvatars(await post('/avatars/generate', { id, prompt }, googleKey))
   })
   if (library.activeAvatarJob) {
     const submit = avatarGenerate.querySelector('button[type=submit]')
@@ -243,19 +283,34 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     status.textContent = `「${song.title}」 음원을 공연에 연결했습니다.`
   }
 
-  formAction(el('music-generate'), async ({ title, prompt, genre, bpm, seconds }, id) => {
-    status.textContent = 'Magenta가 멜로디를 생성하고 있습니다…'
-    const song = await post('/music', { id, title, prompt, genre, bpm: Number(bpm), seconds: Number(seconds) })
+  async function applyGeneratedSong(song) {
     selections.music = song.id
     library.songs = [song, ...library.songs.filter(track => track.id !== song.id)]
     drawLibrary()
     try {
       await useSong(song)
-      status.textContent = `「${song.title}」 반주를 만들고 현재 공연에 자동 적용했습니다.`
+      status.textContent = `「${song.title}」 음원을 만들고 현재 공연에 자동 적용했습니다.`
     } catch (error) {
       status.textContent = `음원은 보관함에 저장됐습니다. 적용을 다시 시도해 주세요. ${error.message}`
     }
+  }
+
+  formAction(musicGenerate, async ({ title, prompt, genre, bpm, seconds }, id) => {
+    const key = googleKey
+    status.textContent = key ? 'Google Lyria가 음원을 생성하고 있습니다…' : 'Magenta가 멜로디를 생성하고 있습니다…'
+    const result = await post('/music', { id, title, prompt, genre, bpm: Number(bpm), seconds: Number(seconds) }, key)
+    if (key) await applyGeneratedSong((await waitForGeneration(result, jobId => `/music/${jobId}/job`)).song)
+    else await applyGeneratedSong(result)
   })
+  if (library.activeMusicJob) {
+    const submit = musicGenerate.querySelector('button[type=submit]')
+    submit.disabled = true
+    status.textContent = 'Google Lyria가 음원을 생성하고 있습니다…'
+    void waitForGeneration({ state: 'generating', id: library.activeMusicJob }, id => `/music/${id}/job`)
+      .then(result => applyGeneratedSong(result.song))
+      .catch(error => { status.textContent = error.message })
+      .finally(() => { submit.disabled = false })
+  }
   el('saved-music').addEventListener('change', syncAudio)
   el('use-music').addEventListener('click', async () => {
     try {

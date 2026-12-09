@@ -1,0 +1,115 @@
+import { execFile } from 'node:child_process'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { z } from 'zod'
+import { DomainError } from './domain.ts'
+
+const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions'
+const imageModel = 'gemini-3.1-flash-image'
+const audioModel = 'lyria-3-clip-preview'
+const responseLimit = 16 * 1024 * 1024
+const run = promisify(execFile)
+const interaction = z.object({
+  status: z.string().optional(),
+  steps: z.array(z.object({ type: z.string(), content: z.array(z.unknown()).optional() })),
+})
+const media = z.object({ type: z.string(), mime_type: z.string(), data: z.base64() })
+
+export const googleApiKey = z.string().regex(/^[A-Za-z0-9._-]{16,200}$/)
+
+export type GoogleGeneration = {
+  avatars: (key: string, prompt: string) => Promise<Buffer[]>
+  song: (key: string, prompt: string, seconds: number) => Promise<Buffer>
+}
+
+async function parseResponse(response: Response) {
+  const reader = response.body?.getReader()
+  if (!reader) throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
+  const chunks: Buffer[] = []
+  let length = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      length += value.byteLength
+      if (length > responseLimit) {
+        await reader.cancel()
+        throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
+      }
+      chunks.push(Buffer.from(value))
+    }
+    return interaction.parse(JSON.parse(Buffer.concat(chunks, length).toString('utf8')))
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+async function normalize(input: Buffer, format: string, seconds?: number) {
+  const directory = await mkdtemp(join(tmpdir(), 'alter-stage-google-'))
+  try {
+    const source = join(directory, 'source')
+    const output = join(directory, seconds === undefined ? 'avatar.png' : 'track.mp3')
+    await writeFile(source, input)
+    const encoding = seconds === undefined
+      ? ['-frames:v', '1', '-vf', 'scale=768:768:force_original_aspect_ratio=decrease', '-c:v', 'png']
+      : ['-vn', '-t', String(seconds), '-af', `afade=t=out:st=${seconds - .4}:d=0.4`, '-c:a', 'libmp3lame', '-b:a', '192k']
+    await run('ffmpeg', ['-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-f', format, '-i', source, ...encoding, output],
+      { timeout: 15_000, maxBuffer: 4_096 })
+    const bytes = await readFile(output)
+    if (bytes.length === 0 || bytes.length > 3 * 1024 * 1024) throw new Error('Invalid normalized media')
+    return bytes
+  } catch {
+    throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+export function createGoogleGeneration(request = fetch): GoogleGeneration {
+  async function generate(key: string, model: string, prompt: string, kind: 'image' | 'audio') {
+    try {
+      const response = await request(endpoint, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(100_000),
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': key, 'Api-Revision': '2026-05-20' },
+        body: JSON.stringify({ model, input: prompt, store: false,
+          ...(kind === 'image' ? { response_format: { type: 'image', aspect_ratio: '3:4' } } : {}) }),
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        if ([401, 403].includes(response.status)) throw new DomainError(403, 'CREATIVE_GOOGLE_ACCESS')
+        if (response.status === 429) throw new DomainError(429, 'CREATIVE_GOOGLE_QUOTA')
+        if (response.status === 400 || response.status === 404) throw new DomainError(422, 'CREATIVE_GOOGLE_REQUEST')
+        throw new DomainError(502, 'CREATIVE_GOOGLE_UNAVAILABLE')
+      }
+      const result = await parseResponse(response).catch(() => { throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT') })
+      const outputs = result.steps.filter(step => step.type === 'model_output').flatMap(step => step.content ?? [])
+      for (const output of outputs) {
+        const parsed = media.safeParse(output)
+        if (parsed.success && parsed.data.type === kind) return parsed.data
+      }
+      throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
+    } catch (error) {
+      if (error instanceof DomainError) throw error
+      throw new DomainError(502, 'CREATIVE_GOOGLE_UNAVAILABLE')
+    }
+  }
+  return {
+    async avatars(key, prompt) {
+      const images = []
+      for (const variation of ['natural side lighting', 'warm studio lighting', 'cool studio lighting']) {
+        const result = await generate(key, imageModel, `Create one photorealistic, chest-up portrait of a fictional adult music artist. Single centered face, plain backdrop, ${variation}, no lettering. Art direction: ${prompt}`, 'image')
+        const format = { 'image/png': 'png_pipe', 'image/jpeg': 'jpeg_pipe', 'image/webp': 'webp_pipe' }[result.mime_type]
+        if (!format) throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
+        images.push(await normalize(Buffer.from(result.data, 'base64'), format))
+      }
+      return images
+    },
+    async song(key, prompt, seconds) {
+      const result = await generate(key, audioModel, prompt, 'audio')
+      if (!['audio/mpeg', 'audio/mp3'].includes(result.mime_type)) throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
+      return normalize(Buffer.from(result.data, 'base64'), 'mp3', seconds)
+    },
+  }
+}

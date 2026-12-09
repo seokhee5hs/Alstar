@@ -6,6 +6,8 @@ import { writeTransaction } from './db.ts'
 import { DomainError } from './domain.ts'
 import { localGeneration } from './generation.ts'
 import type { Generation } from './generation.ts'
+import { createGoogleGeneration } from './google-generation.ts'
+import type { GoogleGeneration } from './google-generation.ts'
 import { stageSelection } from './stages.ts'
 import { tokenBalance } from './studio-tokens.ts'
 
@@ -35,11 +37,12 @@ export const creativeSelection = z.strictObject({
 
 type Style = { hair: typeof hairStyles[number]; outfit: typeof outfits[number] }
 type Motion = Omit<z.infer<typeof motionPrompt>, 'style'> & { style: typeof moveStyles[number]; provider: 'mock'; periodMs: number; keyframes: { x: number; y: number; scale: number }[] }
-type Song = z.infer<typeof musicPrompt> & ({ provider: 'suno-mock' } | { provider: 'magenta'; melody: number[] })
+type SynthSong = z.infer<typeof musicPrompt> & ({ provider: 'suno-mock' } | { provider: 'magenta'; melody: number[] })
+type Song = SynthSong | (z.infer<typeof musicPrompt> & { provider: 'google-lyria' })
 type Avatar = { id: string; name: string; identityRef: number; imageUrl?: string | null } & Style
 type Candidate = { identityRef: number; style: Style; imageUrl?: string }
-type AvatarBatch = { id: string; prompt: string; provider: 'mock' | 'bk-sdm'; candidates: Candidate[] }
-type AvatarJob = { owner: string; failed?: boolean }
+type AvatarBatch = { id: string; prompt: string; provider: 'mock' | 'bk-sdm' | 'google-gemini'; candidates: Candidate[] }
+type BackgroundJob = { owner: string; kind: 'avatar' | 'music'; error?: string }
 
 const seed = (value: string) => createHash('sha256').update(value).digest().readUInt32LE(0)
 const generatedPortrait = (id: string, candidate: number) => `/api/v1/studio/creative/avatars/jobs/${id}/${candidate}/image`
@@ -55,8 +58,8 @@ const trace = {
 export const portraitUrl = (identity: number, appearance: Style) =>
   `/assets/avatars/${identity}-${appearance.hair}-${appearance.outfit}.webp`
 
-export function createCreative(db: DatabaseSync, clock: () => number, generation: Generation = localGeneration) {
-  const avatarJobs = new Map<string, AvatarJob>()
+export function createCreative(db: DatabaseSync, clock: () => number, generation: Generation = localGeneration, google: GoogleGeneration = createGoogleGeneration()) {
+  const jobs = new Map<string, BackgroundJob>()
   let activeAvatarJob: string | undefined
   let activeMelodies = 0
   function findJob<T>(id: string, owner: string, kind: string): T | undefined {
@@ -75,6 +78,21 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
     if (db.prepare('SELECT 1 FROM studio_creative_jobs WHERE id = ?').get(id)) throw new DomainError(409, 'CREATIVE_DUPLICATE_REQUEST')
     const count = db.prepare('SELECT COUNT(*) AS count FROM studio_creative_jobs WHERE account_id = ?').get(owner)?.count as number
     if (count >= 150) throw new DomainError(409, 'CREATIVE_LIMIT')
+  }
+
+  function startJob(id: string, owner: string, kind: BackgroundJob['kind'], work: () => Promise<void>, done: () => void) {
+    const job: BackgroundJob = { owner, kind }
+    jobs.set(id, job)
+    void work().then(() => jobs.delete(id)).catch(error => {
+      job.error = error instanceof DomainError ? error.code : 'CREATIVE_GENERATION_FAILED'
+      setTimeout(() => { if (jobs.get(id) === job) jobs.delete(id) }, 60_000).unref()
+    }).finally(done)
+  }
+
+  function pendingJob(owner: string, id: string, kind: BackgroundJob['kind']) {
+    const job = jobs.get(id)
+    if (job?.owner !== owner || job.kind !== kind) throw new DomainError(404, 'CREATIVE_ASSET_NOT_FOUND')
+    return job.error ? { state: 'failed' as const, id, code: job.error } : { state: 'generating' as const, id }
   }
 
   function saveJob<T extends { id: string }>(owner: string, kind: string, result: T) {
@@ -96,9 +114,20 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
   function avatarJob(owner: string, id: string) {
     const batch = findJob<AvatarBatch>(id, owner, 'avatar')
     if (batch) return { state: 'complete' as const, batch, tokens: tokenBalance(db, owner) }
-    const job = avatarJobs.get(id)
-    if (job?.owner !== owner) throw new DomainError(404, 'CREATIVE_ASSET_NOT_FOUND')
-    return { state: job.failed ? 'failed' as const : 'generating' as const, id }
+    return pendingJob(owner, id, 'avatar')
+  }
+
+  function musicJob(owner: string, id: string) {
+    const song = findJob<Song>(id, owner, 'music')
+    if (song) return { state: 'complete' as const, song }
+    return pendingJob(owner, id, 'music')
+  }
+
+  function trackAudio(song: Song) {
+    if (song.provider !== 'google-lyria') return { bytes: renderSong(song), type: 'audio/wav' }
+    const row = db.prepare('SELECT mp3 FROM studio_generated_tracks WHERE job_id = ?').get(song.id)
+    if (!row) throw new DomainError(404, 'CREATIVE_ASSET_NOT_FOUND')
+    return { bytes: Buffer.from(row.mp3 as Uint8Array), type: 'audio/mpeg' }
   }
 
   function avatarImage(owner: string, id: string, candidate: number) {
@@ -123,7 +152,8 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
         : false
       return {
         tokens: tokenBalance(db, owner), avatarCost: 0, avatars,
-        activeAvatarJob: activeAvatarJob && avatarJobs.get(activeAvatarJob)?.owner === owner ? activeAvatarJob : null,
+        activeAvatarJob: activeAvatarJob && jobs.get(activeAvatarJob)?.owner === owner ? activeAvatarJob : null,
+        activeMusicJob: [...jobs].find(([, job]) => job.kind === 'music' && job.owner === owner && !job.error)?.[0] ?? null,
         songs: recent.filter(row => row.kind === 'music').map(row => JSON.parse(row.result_json as string) as Song),
         motions: recent.filter(row => row.kind === 'motion').map(row => JSON.parse(row.result_json as string) as Motion),
         lastBatch, lastBatchSaved,
@@ -132,14 +162,15 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
 
     avatarJob,
     avatarImage,
+    musicJob,
 
-    generateAvatars(owner: string, input: z.infer<typeof avatarPrompt>) {
-      if (findJob<AvatarBatch>(input.id, owner, 'avatar') || (avatarJobs.has(input.id) && !avatarJobs.get(input.id)?.failed)) {
+    generateAvatars(owner: string, input: z.infer<typeof avatarPrompt>, key?: string) {
+      if (findJob<AvatarBatch>(input.id, owner, 'avatar') || (jobs.has(input.id) && !jobs.get(input.id)?.error)) {
         return avatarJob(owner, input.id)
       }
       if (activeAvatarJob) throw new DomainError(429, 'CREATIVE_GENERATOR_BUSY')
       requireJobSpace(input.id, owner)
-      if (!generation.avatarsReady()) throw new DomainError(503, 'CREATIVE_MODEL_MISSING')
+      if (!key && !generation.avatarsReady()) throw new DomainError(503, 'CREATIVE_MODEL_MISSING')
       const preferred: Style = {
         hair: /웨이브|곱슬|wavy|wave/i.test(input.prompt) ? 'wave'
           : /올림|포니|가르마|swept|ponytail/i.test(input.prompt) ? 'swept' : 'straight',
@@ -147,26 +178,20 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
           : /핑크|분홍|장미|rose|pink/i.test(input.prompt) ? 'rose' : 'noir',
       }
       const batch: AvatarBatch = {
-        ...input, provider: 'bk-sdm',
+        ...input, provider: key ? 'google-gemini' : 'bk-sdm',
         candidates: [0, 1, 2].map(index => ({ identityRef: index, style: preferred, imageUrl: generatedPortrait(input.id, index) })),
       }
-      const job: AvatarJob = { owner }
-      avatarJobs.set(input.id, job)
       activeAvatarJob = input.id
       const description = `${input.prompt}, ${preferred.hair} hair, ${preferred.outfit === 'noir' ? 'black' : preferred.outfit} stage jacket`
-      void generation.avatars(description, seed(input.id)).then(images => {
+      startJob(input.id, owner, 'avatar', async () => {
+        const images = await (key ? google.avatars(key, input.prompt) : generation.avatars(description, seed(input.id)))
         if (images.length !== batch.candidates.length) throw new Error('Incomplete portrait batch')
         writeTransaction(db, () => {
           saveJob(owner, 'avatar', batch)
           const insert = db.prepare('INSERT INTO studio_generated_portraits (job_id, candidate, png) VALUES (?, ?, ?)')
           images.forEach((image, index) => insert.run(input.id, index, image))
         })
-        avatarJobs.delete(input.id)
-      }).catch(error => {
-        job.failed = true
-        console.error('Avatar generation failed:', error instanceof Error ? error.name : 'unknown error')
-        setTimeout(() => { if (avatarJobs.get(input.id) === job) avatarJobs.delete(input.id) }, 60_000).unref()
-      }).finally(() => { activeAvatarJob = undefined })
+      }, () => { activeAvatarJob = undefined })
       return avatarJob(owner, input.id)
     },
 
@@ -199,6 +224,7 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
       const existing = findJob<Song>(input.id, owner, 'music')
       if (existing) return existing
       requireJobSpace(input.id, owner)
+      if (jobs.has(input.id) && !jobs.get(input.id)?.error) throw new DomainError(409, 'CREATIVE_DUPLICATE_REQUEST')
       if (activeMelodies >= 2) throw new DomainError(429, 'CREATIVE_GENERATOR_BUSY')
       activeMelodies++
       try {
@@ -214,6 +240,24 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
       }
     },
 
+    generateGoogleSong(owner: string, input: z.infer<typeof musicPrompt>, key: string) {
+      if (findJob<Song>(input.id, owner, 'music') || (jobs.has(input.id) && !jobs.get(input.id)?.error)) return musicJob(owner, input.id)
+      requireJobSpace(input.id, owner)
+      if (activeMelodies >= 2 || [...jobs.values()].some(job => job.owner === owner && job.kind === 'music' && !job.error)) {
+        throw new DomainError(429, 'CREATIVE_GENERATOR_BUSY')
+      }
+      activeMelodies++
+      startJob(input.id, owner, 'music', async () => {
+        const prompt = `Compose an original studio track in ${input.genre} with a target tempo of ${input.bpm} BPM. Use these musical directions, including vocals if specified: ${input.prompt}`
+        const bytes = await google.song(key, prompt, input.seconds)
+        writeTransaction(db, () => {
+          saveJob<Song>(owner, 'music', { ...input, provider: 'google-lyria' })
+          db.prepare('INSERT INTO studio_generated_tracks VALUES (?, ?)').run(input.id, bytes)
+        })
+      }, () => { activeMelodies-- })
+      return musicJob(owner, input.id)
+    },
+
     generateMotion(owner: string, input: z.infer<typeof motionPrompt>) {
       const movement = input.style !== 'auto' ? input.style
         : /후렴|박자|강조|강렬|pulse/i.test(input.prompt) ? 'pulse'
@@ -226,7 +270,7 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
     },
 
     songAudio(owner: string, id: string) {
-      return renderSong(requireJob<Song>(id, owner, 'music'))
+      return trackAudio(requireJob<Song>(id, owner, 'music'))
     },
 
     async resolvePerformance(owner: string, selection: z.infer<typeof creativeSelection>) {
@@ -249,7 +293,8 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
       }
       if (selection.songId) {
         song = requireJob<Song>(selection.songId, owner, 'music')
-        audio = new File([new Uint8Array(renderSong(song))], 'studio-track.wav', { type: 'audio/wav' })
+        const track = trackAudio(song)
+        audio = new File([new Uint8Array(track.bytes)], song.provider === 'google-lyria' ? 'studio-track.mp3' : 'studio-track.wav', { type: track.type })
       }
       if (selection.motionId) motion = requireJob<Motion>(selection.motionId, owner, 'motion')
       return { image, audio, snapshot: { avatar, song, motion } }
@@ -258,7 +303,7 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
 }
 
 // Render stored melody events, and preserve the sound of tracks saved before the generator changed.
-function renderSong(song: Song) {
+function renderSong(song: SynthSong) {
   const rate = 16000
   const samples = song.seconds * rate
   const wav = Buffer.alloc(44 + samples * 2)

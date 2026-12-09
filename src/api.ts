@@ -12,6 +12,8 @@ import { createAccountMail } from './account-mail.ts'
 import type { AccountMail } from './account-mail.ts'
 import { avatarPrompt, createCreative, motionPrompt, musicPrompt, saveAvatar, updateAvatarStyle } from './creative.ts'
 import type { Generation } from './generation.ts'
+import { googleApiKey } from './google-generation.ts'
+import type { GoogleGeneration } from './google-generation.ts'
 import { createStages, licenseRequest, sampleStageId, stageRequest } from './stages.ts'
 import { createStudio } from './studio.ts'
 import { demoViewerId, finishDemo, openDemoVoting, startDemo } from './demo.ts'
@@ -62,18 +64,26 @@ function respond(response: ServerResponse, status: number, body: unknown) {
   response.end(JSON.stringify(body))
 }
 
-export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: string, demoEnabled = false, studioEnabled = false, mail: AccountMail | undefined = createAccountMail(), generation?: Generation) {
+export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: string, demoEnabled = false, studioEnabled = false, mail: AccountMail | undefined = createAccountMail(), generation?: Generation, google?: GoogleGeneration) {
   const matches = createMatchService(db, clock)
   const accounts = createAccounts(db, clock, mail)
   const secureCookie = process.env.AUTH_SECURE_COOKIE === '1'
   const verificationRequired = process.env.AUTH_REQUIRE_VERIFIED_EMAIL !== '0'
-  const creative = studioEnabled ? createCreative(db, clock, generation) : undefined
+  const creative = studioEnabled ? createCreative(db, clock, generation, google) : undefined
   const stages = studioEnabled ? createStages(db, clock) : undefined
   const studio = creative && stages ? createStudio(db, matches, clock, creative, stages) : undefined
 
   return createServer(async (request, response) => {
     function requireSameOriginAction() {
       if (request.headers['x-alter-stage-account'] !== '1') throw new DomainError(403, 'ACCOUNT_REQUEST_REQUIRED')
+    }
+
+    function temporaryGoogleKey() {
+      const header = request.headers['x-alter-stage-google-key']
+      if (header === undefined) return undefined
+      const key = googleApiKey.safeParse(header)
+      if (!key.success) throw new DomainError(400, 'CREATIVE_GOOGLE_KEY_FORMAT')
+      return key.data
     }
 
     function authenticate() {
@@ -186,7 +196,7 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
           return respond(response, 200, creative.library(actor.userId))
         }
         if (method === 'POST' && path === '/api/v1/studio/creative/avatars/generate') {
-          const result = creative.generateAvatars(actor.userId, await readJson(request, avatarPrompt))
+          const result = creative.generateAvatars(actor.userId, await readJson(request, avatarPrompt), temporaryGoogleKey())
           return respond(response, result.state === 'complete' ? 200 : 202, result)
         }
         const avatarJob = /^\/api\/v1\/studio\/creative\/avatars\/jobs\/([a-f0-9-]{36})(?:\/([0-2])\/image)?$/i.exec(path)
@@ -201,14 +211,20 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
           return respond(response, 200, creative.updateStyle(actor.userId, await readJson(request, updateAvatarStyle)))
         }
         if (method === 'POST' && path === '/api/v1/studio/creative/music') {
-          return respond(response, 201, await creative.generateSong(actor.userId, await readJson(request, musicPrompt)))
+          const input = await readJson(request, musicPrompt)
+          const key = temporaryGoogleKey()
+          if (!key) return respond(response, 201, await creative.generateSong(actor.userId, input))
+          const result = creative.generateGoogleSong(actor.userId, input, key)
+          return respond(response, result.state === 'complete' ? 200 : 202, result)
         }
         if (method === 'POST' && path === '/api/v1/studio/creative/motion') {
           return respond(response, 201, creative.generateMotion(actor.userId, await readJson(request, motionPrompt)))
         }
-        const songId = /^\/api\/v1\/studio\/creative\/music\/([a-f0-9-]{36})\/audio$/.exec(path)?.[1]
-        if (method === 'GET' && songId) {
-          return respondAsset(response, creative.songAudio(actor.userId, songId), 'audio/wav', request.headers.range)
+        const songRoute = /^\/api\/v1\/studio\/creative\/music\/([a-f0-9-]{36})\/(job|audio)$/.exec(path)
+        if (method === 'GET' && songRoute?.[1]) {
+          if (songRoute[2] === 'job') return respond(response, 200, creative.musicJob(actor.userId, songRoute[1]))
+          const track = creative.songAudio(actor.userId, songRoute[1])
+          return respondAsset(response, track.bytes, track.type, request.headers.range)
         }
       }
       if (studio) {

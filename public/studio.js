@@ -23,6 +23,12 @@ const errorText = {
   CREATIVE_GENERATION_FAILED: '생성 작업을 마치지 못했습니다. 다시 시도해 주세요.',
   CREATIVE_MODEL_MISSING: '이 서버에 무료 생성 모델이 아직 설치되지 않았습니다.',
   CREATIVE_GENERATED_STYLE_FIXED: 'AI가 생성한 이미지는 저장한 헤어와 의상으로 재사용합니다.',
+  CREATIVE_GOOGLE_KEY_FORMAT: 'Google AI Studio에서 발급받은 API 키를 확인해 주세요.',
+  CREATIVE_GOOGLE_ACCESS: 'Google에서 요청을 거부했습니다. API 키와 모델 사용 권한, 결제 설정을 확인해 주세요.',
+  CREATIVE_GOOGLE_QUOTA: 'Google 사용 한도에 도달했습니다. 프로젝트 할당량을 확인하거나 잠시 뒤 시도해 주세요.',
+  CREATIVE_GOOGLE_REQUEST: 'Google이 요청을 처리하지 못했습니다. API 키, 모델 사용 권한과 프롬프트를 확인해 주세요.',
+  CREATIVE_GOOGLE_OUTPUT: 'Google 응답에 사용할 수 있는 이미지나 음원이 없었습니다. 프롬프트를 바꿔 다시 시도해 주세요.',
+  CREATIVE_GOOGLE_UNAVAILABLE: 'Google 생성 API에 연결하지 못했습니다. 잠시 뒤 시도해 주세요.',
   ACCOUNT_EMAIL_UNVERIFIED: '이메일 인증을 완료한 계정만 출전하고 투표할 수 있습니다.',
   STUDIO_REQUEST_REQUIRED: '스튜디오 페이지에서 다시 시도해 주세요.',
   STUDIO_MEDIA_REQUIRED: '이미지와 음원을 모두 선택해 주세요.',
@@ -69,19 +75,23 @@ function link(label, href, className = 'button outline') {
   return element
 }
 
-async function request(path, { method = 'GET', body, media = false } = {}) {
+async function request(path, { method = 'GET', body, media = false, googleKey } = {}) {
   const headers = {}
   if (method === 'POST' || method === 'DELETE') headers['x-alter-stage-account'] = '1'
+  if (googleKey) headers['x-alter-stage-google-key'] = googleKey
   if (body && !(body instanceof FormData)) {
     headers['content-type'] = 'application/json'
     body = JSON.stringify(body)
   }
-  const response = await fetch(path, { method, headers, body })
+  const response = await fetch(path, { method, headers, body, redirect: googleKey ? 'error' : 'follow' })
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
     throw new Error(errorText[data.code] ?? '요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요.')
   }
-  return media ? response.blob() : response.json()
+  if (media) return response.blob()
+  const data = await response.json()
+  if (data?.state === 'failed' && data.code) throw new Error(errorText[data.code] ?? errorText.CREATIVE_GENERATION_FAILED)
+  return data
 }
 
 const mediaUrl = (id, kind) => `${root}/performances/${encodeURIComponent(id)}/${kind}`
