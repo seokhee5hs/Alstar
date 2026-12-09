@@ -26,9 +26,11 @@ const providerErrors = z.array(z.object({ error: z.object({
 }) }))
 
 export const googleApiKey = z.string().regex(/^[A-Za-z0-9._-]{16,200}$/)
+export const avatarFraming = z.enum(['portrait', 'full-body'])
+export type AvatarFraming = z.infer<typeof avatarFraming>
 
 export type GoogleGeneration = {
-  avatars: (key: string, prompt: string, onProgress?: (completed: number) => void) => Promise<Buffer[]>
+  avatars: (key: string, prompt: string, onProgress?: (completed: number) => void, framing?: AvatarFraming) => Promise<Buffer[]>
   stage: (key: string, prompt: string) => Promise<Buffer>
   song: (key: string, prompt: string, seconds: number) => Promise<Buffer>
 }
@@ -135,10 +137,13 @@ export function createGoogleGeneration(request = fetch): GoogleGeneration {
   }
 
   return {
-    async avatars(key, prompt, onProgress) {
+    async avatars(key, prompt, onProgress, framing = 'portrait') {
       const images = []
+      const composition = framing === 'full-body'
+        ? 'Create one photorealistic full-body photograph of a fictional adult music artist standing alone in a front-facing performance pose. Show the entire person from the top of their hair to the soles of both shoes, with clear space above the head, below both feet, and on both sides. Keep all limbs inside the frame. Use a plain, evenly lit backdrop that contrasts with the clothing.'
+        : 'Create one photorealistic, chest-up portrait of a fictional adult music artist. Single centered face, plain backdrop.'
       for (const variation of ['natural side lighting', 'warm studio lighting', 'cool studio lighting']) {
-        images.push(await image(key, `Create one photorealistic, chest-up portrait of a fictional adult music artist. Single centered face, plain backdrop, ${variation}, no lettering. Art direction: ${prompt}`,
+        images.push(await image(key, `${composition} Lighting: ${variation}. No lettering. Art direction: ${prompt}. Keep the requested framing even if the art direction mentions a different crop.`,
           '3:4', 'avatar.png', ['-frames:v', '1', '-vf', 'scale=768:768:force_original_aspect_ratio=decrease', '-c:v', 'png']))
         onProgress?.(images.length)
       }

@@ -6,8 +6,8 @@ import { writeTransaction } from './db.ts'
 import { DomainError } from './domain.ts'
 import { localGeneration } from './generation.ts'
 import type { Generation } from './generation.ts'
-import { createGoogleGeneration } from './google-generation.ts'
-import type { GoogleGeneration } from './google-generation.ts'
+import { avatarFraming, createGoogleGeneration } from './google-generation.ts'
+import type { AvatarFraming, GoogleGeneration } from './google-generation.ts'
 import { stageSelection } from './stages.ts'
 import { tokenBalance } from './studio-tokens.ts'
 
@@ -18,7 +18,7 @@ export const hairStyles = ['straight', 'swept', 'wave'] as const
 export const outfits = ['noir', 'rose', 'cobalt'] as const
 export const moveStyles = ['sway', 'pulse', 'glide'] as const
 const style = { hair: z.enum(hairStyles), outfit: z.enum(outfits) }
-export const avatarPrompt = z.strictObject({ id: request, prompt })
+export const avatarPrompt = z.strictObject({ id: request, prompt, framing: avatarFraming.default('portrait') })
 export const saveAvatar = z.strictObject({ jobId: request, candidate: z.number().int().min(0).max(2), name })
 export const musicPrompt = z.strictObject({
   id: request, prompt, title: name, genre: z.enum(['K-pop', 'Synth pop', 'R&B']),
@@ -39,16 +39,18 @@ type Style = { hair: typeof hairStyles[number]; outfit: typeof outfits[number] }
 type Motion = Omit<z.infer<typeof motionPrompt>, 'style'> & { style: typeof moveStyles[number]; provider: 'mock'; periodMs: number; keyframes: { x: number; y: number; scale: number }[] }
 type SynthSong = z.infer<typeof musicPrompt> & ({ provider: 'suno-mock' } | { provider: 'magenta'; melody: number[] })
 type Song = SynthSong | (z.infer<typeof musicPrompt> & { provider: 'google-lyria' })
-type Avatar = { id: string; name: string; identityRef: number; imageUrl?: string | null } & Style
+type Avatar = { id: string; name: string; identityRef: number; imageUrl?: string | null; framing?: AvatarFraming | null } & Style
 type Candidate = { identityRef: number; style: Style; imageUrl?: string }
-type AvatarBatch = { id: string; prompt: string; provider: 'mock' | 'bk-sdm' | 'google-gemini'; candidates: Candidate[] }
+type AvatarBatch = { id: string; prompt: string; framing?: AvatarFraming; provider: 'mock' | 'bk-sdm' | 'google-gemini'; candidates: Candidate[] }
 type BackgroundJob = { owner: string; kind: 'avatar' | 'music'; error?: string; completed?: number }
 
 const seed = (value: string) => createHash('sha256').update(value).digest().readUInt32LE(0)
 const generatedPortrait = (id: string, candidate: number) => `/api/v1/studio/creative/avatars/jobs/${id}/${candidate}/image`
 const avatarColumns = `a.id, a.name, a.identity_ref AS identityRef, a.hair, a.outfit,
+  json_extract(j.result_json, '$.framing') AS framing,
   CASE WHEN p.job_id IS NOT NULL THEN '/api/v1/studio/creative/avatars/jobs/' || a.job_id || '/' || a.candidate || '/image' END AS imageUrl`
-const avatarRows = 'studio_avatars a LEFT JOIN studio_generated_portraits p ON p.job_id = a.job_id AND p.candidate = a.candidate'
+const avatarRows = `studio_avatars a JOIN studio_creative_jobs j ON j.id = a.job_id
+  LEFT JOIN studio_generated_portraits p ON p.job_id = a.job_id AND p.candidate = a.candidate`
 const trace = {
   sway: [{ x: -2, y: 0, scale: 1.06 }, { x: 2, y: -1, scale: 1.09 }, { x: -2, y: 0, scale: 1.06 }],
   pulse: [{ x: 0, y: 0, scale: 1.025 }, { x: 0, y: -1.5, scale: 1.12 }, { x: 0, y: 0, scale: 1.025 }],
@@ -184,7 +186,7 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
       activeAvatarJob = input.id
       startJob(input.id, owner, 'avatar', async job => {
         job.completed = 0
-        const images = await google.avatars(key, input.prompt, completed => { job.completed = completed })
+        const images = await google.avatars(key, input.prompt, completed => { job.completed = completed }, input.framing)
         if (images.length !== batch.candidates.length) throw new Error('Incomplete portrait batch')
         writeTransaction(db, () => {
           saveJob(owner, 'avatar', batch)

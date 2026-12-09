@@ -205,8 +205,8 @@ async function showStudio(practiceEnabled) {
       if (previewImageUrl) URL.revokeObjectURL(previewImageUrl)
       previewImageUrl = photo ? URL.createObjectURL(photo) : undefined
       loadedPhoto = photo
-      draftPlayer.setPortrait(previewImageUrl)
     }
+    draftPlayer.setPortrait(previewImageUrl, camera?.framing)
     if (loadedAudio !== recording) {
       if (previewAudioUrl) URL.revokeObjectURL(previewAudioUrl)
       previewAudioUrl = recording ? URL.createObjectURL(recording) : undefined
@@ -233,7 +233,8 @@ async function showStudio(practiceEnabled) {
       applied.avatar?.blob ?? form.elements.image.files[0],
       audioSource === 'generated' ? applied.song?.blob : form.elements.audio.files[0],
       form.elements.title.value, form.elements.artist.value, applied.motion?.asset, applied.stage?.asset,
-      { genre: applied.song?.asset.genre, bpm: applied.song?.asset.bpm ?? applied.motion?.asset.bpm, outfit: applied.avatar?.asset.outfit },
+      { genre: applied.song?.asset.genre, bpm: applied.song?.asset.bpm ?? applied.motion?.asset.bpm,
+        outfit: applied.avatar?.asset.outfit, framing: applied.avatar?.asset.framing },
     )
   }
 
@@ -333,6 +334,7 @@ async function showStudio(practiceEnabled) {
         setPreview(photo, recording, performance.title, performance.artist, performance.motion, performance.stage, {
           seed: performance.id, durationMs: performance.durationMs, genre: performance.musicGenre,
           bpm: performance.musicBpm ?? performance.motion?.bpm, outfit: performance.avatar?.outfit, chorusAtMs: performance.chorusAtMs,
+          framing: performance.avatar?.framing,
         })
         savedPreviewId = performance.id
       }
@@ -798,6 +800,7 @@ async function showArena() {
       back.href = '/stage-lobby#stage-samples-title'
       back.textContent = '샘플 무대로 돌아가기'
     }
+    const preserveFullBody = payload.performances.some(performance => performance.avatar?.framing === 'full-body')
     cards.replaceChildren(...payload.performances.map((performance, index) => {
       const article = node('article', undefined, 'creator-preview')
       const stage = node('div', undefined, 'stage-preview-space')
@@ -828,9 +831,9 @@ async function showArena() {
       player.setCamera({
         seed: payload.match.id, durationMs: performance.durationMs, genre: performance.musicGenre,
         bpm: performance.musicBpm ?? performance.motion?.bpm, motion: performance.motion?.style, outfit: performance.avatar?.outfit,
-        chorusAtMs: performance.chorusAtMs, inserts: true,
+        chorusAtMs: performance.chorusAtMs, inserts: true, preserveFullBody,
       })
-      player.setPortrait(mediaUrl(performance.id, 'image'))
+      player.setPortrait(mediaUrl(performance.id, 'image'), performance.avatar?.framing)
       audio.addEventListener('ended', () => {
         if (queueIndex === index) void startTrack(index + 1)
         else playbackStatus.textContent = `${performance.artist} 공연이 끝났습니다.`

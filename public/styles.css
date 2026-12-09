@@ -248,6 +248,7 @@ dialog::backdrop { background: #08050bd6; }
 .avatar-candidates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; max-width: 570px; }
 .avatar-option { display: grid; grid-template-columns: auto 1fr; align-items: center; overflow: hidden; padding-bottom: 5px; gap: 5px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
 .avatar-option img { grid-column: span 2; width: 100%; aspect-ratio: 1; object-fit: cover; }
+.avatar-option-full-body img { aspect-ratio: 3 / 4; object-fit: contain; }
 .avatar-option input[type=radio] { width: auto; margin-inline: 8px 0; accent-color: #eea0ea; }
 .avatar-option:has(:checked) { border-color: #ef93e9; background: #3b234e; }
 .avatar-style-layout { display: grid; grid-template-columns: minmax(100px, 225px) minmax(120px, 310px); gap: 13px; align-items: start; }
@@ -259,6 +260,7 @@ dialog::backdrop { background: #08050bd6; }
 .creative-panel audio { width: min(100%, 460px); }
 .creative-motion-stage { overflow: hidden; max-width: 240px; aspect-ratio: 1.35; display: grid; place-items: center; background: #20162c; border: 1px solid var(--line); border-radius: 10px; }
 .creative-motion-stage img { width: 100%; height: 100%; object-fit: cover; object-position: center 42%; }
+.creative-motion-stage img.avatar-full-body { width: 80%; height: 80%; object-fit: contain; object-position: center; }
 
 .draft-source { display: grid; gap: 8px; padding: 11px 0; border-top: 1px solid var(--line); }
 .draft-source > div:not([hidden]) { min-width: 0; }
@@ -297,6 +299,10 @@ dialog::backdrop { background: #08050bd6; }
   width: 68%; height: 105%; inset: 1% auto auto 16%; object-fit: contain; object-position: bottom center;
   border-radius: 0; filter: drop-shadow(0 12px 11px #08040dcc);
   transform-origin: center bottom;
+}
+.stage-preview-space.has-avatar.avatar-full-body img {
+  width: 68%; height: 74%; inset: 14% auto auto 16%; object-fit: contain; object-position: bottom center;
+  border-radius: 0; transform-origin: center bottom;
 }
 .stage-preview-space.performance-playing.has-avatar[data-cutout=ready] img {
   filter: drop-shadow(0 12px 11px #08040dcc) brightness(1.08);

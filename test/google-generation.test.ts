@@ -25,6 +25,10 @@ test('Google generation uses the temporary key only upstream and saves reusable 
     assert.equal(body.store, false)
     assert.ok(!String(init?.body).includes(key))
     if (body.input.includes('moonlit stage')) assert.equal(body.response_format.aspect_ratio, '16:9')
+    if (body.input.includes('a fictional singer in violet')) {
+      assert.equal(body.response_format.aspect_ratio, '3:4')
+      assert.match(body.input, /soles of both shoes/)
+    }
     calls.push(body.model)
     const output = body.model === 'gemini-3.1-flash-image'
       ? { type: 'image', mime_type: 'image/webp', data: photo.toString('base64') }
@@ -63,7 +67,7 @@ test('Google generation uses the temporary key only upstream and saves reusable 
   const signup = await call('/api/v1/account/register', { email: 'google-test@example.test', password: 'strong test password' })
   assert.equal(signup.status, 201)
   cookie = signup.headers.getSetCookie()[0]!.split(';')[0]!
-  const avatar = { id: randomUUID(), prompt: 'a fictional singer in violet' }
+  const avatar = { id: randomUUID(), prompt: 'a fictional singer in violet', framing: 'full-body' }
   const missingKey = await call(base + '/avatars/generate', avatar)
   assert.equal(missingKey.status, 400)
   assert.equal((await missingKey.json()).code, 'CREATIVE_GOOGLE_KEY_REQUIRED')
@@ -74,6 +78,7 @@ test('Google generation uses the temporary key only upstream and saves reusable 
   assert.deepEqual(await started.json(), { state: 'generating', id: avatar.id, completed: 0 })
   const { batch } = await finished(`${base}/avatars/jobs/${avatar.id}`)
   assert.equal(batch.provider, 'google-gemini')
+  assert.equal(batch.framing, 'full-body')
   assert.equal(batch.candidates.length, 3)
   assert.equal((await call(batch.candidates[0].imageUrl)).headers.get('content-type'), 'image/png')
   assert.equal((await call(base + '/avatars/generate', avatar, key)).status, 200)

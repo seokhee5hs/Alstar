@@ -52,8 +52,9 @@ test('creator media uploads pair two owners for real AI judging and audience vot
       assert.equal(key, googleKey)
       return execFileSync('ffmpeg', ['-v', 'error', '-i', 'public/stage.webp', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1'])
     },
-    async avatars(key) {
+    async avatars(key, _prompt, _progress, framing) {
       assert.equal(key, googleKey)
+      assert.equal(framing, 'full-body')
       return [fixturePortrait, fixturePortrait, fixturePortrait]
     },
     async song() { throw new Error('Expected Magenta for this test') },
@@ -136,7 +137,7 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   assert.equal((await call(hostStage.image)).status, 200)
   const creative = studio + '/creative'
   const jobId = randomUUID()
-  const generate = JSON.stringify({ id: jobId, prompt: '웨이브 헤어, 코발트 재킷' })
+  const generate = JSON.stringify({ id: jobId, prompt: '웨이브 헤어, 코발트 재킷', framing: 'full-body' })
   const initial = await (await call(creative, 'GET', b)).json()
   assert.equal((await call(creative + '/avatars/generate', 'POST', b, generate, googleKey)).status, 202)
   const batch = await (await call(`${creative}/avatars/jobs/${jobId}`, 'GET', b)).json()
@@ -151,6 +152,7 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const choose = JSON.stringify({ jobId, candidate: 0, name: 'Artist Two' })
   assert.equal((await call(creative + '/avatars/save', 'POST', a, choose)).status, 404)
   const avatar = await (await call(creative + '/avatars/save', 'POST', b, choose)).json()
+  assert.equal(avatar.framing, 'full-body')
   const repeated = await (await call(creative + '/avatars/save', 'POST', b, choose)).json()
   assert.equal(repeated.id, avatar.id)
   assert.equal((await call(creative + '/avatars/save', 'POST', b, JSON.stringify({
@@ -201,6 +203,7 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const registration = await registered.json()
   assert.equal(registration.avatar.identityRef, avatar.identityRef)
   assert.equal(registration.avatar.outfit, 'cobalt')
+  assert.equal(registration.avatar.framing, 'full-body')
   assert.equal(registration.trackProvider, 'magenta')
   assert.equal(registration.stage.title, 'Community Garden')
   assert.equal((await call(uploads, 'POST', b, prepared)).status, 201)

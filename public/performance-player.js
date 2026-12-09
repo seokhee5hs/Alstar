@@ -29,8 +29,9 @@ function loadModel() {
   return model
 }
 
-function avatarCutout(source) {
-  const cached = cutoutCache.get(source)
+function avatarCutout(source, fullBody) {
+  const cacheKey = `${Number(fullBody)}:${source}`
+  const cached = cutoutCache.get(cacheKey)
   if (cached) return cached
   const bitmap = new Image()
   bitmap.src = source
@@ -62,15 +63,27 @@ function avatarCutout(source) {
     if (!maskRendered) throw new Error('Avatar mask unavailable')
     const { data } = render.getImageData(0, 0, output.width, output.height)
     let visible = 0
-    for (let index = 3; index < data.length; index += 4) if (data[index] > 128) visible++
+    let top = output.height
+    let bottom = 0
+    for (let y = 0; y < output.height; y++) {
+      let row = 0
+      const offset = y * output.width * 4
+      for (let x = 0; x < output.width; x++) if (data[offset + x * 4 + 3] > 128) row++
+      visible += row
+      if (row >= 3) {
+        top = Math.min(top, y)
+        bottom = y
+      }
+    }
     const ratio = visible / (output.width * output.height)
-    if (ratio < .08 || ratio > .96) throw new Error('No useful foreground')
+    if (ratio < (fullBody ? .025 : .08) || ratio > .96) throw new Error('No useful foreground')
+    if (fullBody && (top > output.height * .17 || bottom < output.height * .83)) throw new Error('Incomplete full-body mask')
     return output.toDataURL('image/png')
   })
   // Observe errors even when the next render replaces the source.
   void decoded.catch(() => {})
   pipeline = job.catch(() => {})
-  cutoutCache.set(source, job)
+  cutoutCache.set(cacheKey, job)
   if (cutoutCache.size > 12) cutoutCache.delete(cutoutCache.keys().next().value)
   return job
 }
@@ -87,6 +100,7 @@ export function createPerformancePlayer({ stage, portrait, audio, modelStatus, o
   const drawProduction = mountStageProduction(stage)
   let revision = 0
   let source
+  let sourceFraming
   let motion
   let animation
   let frame
@@ -96,8 +110,10 @@ export function createPerformancePlayer({ stage, portrait, audio, modelStatus, o
   function updateFrame() {
     const positionMs = audio.currentTime * 1000
     if (animation) animation.currentTime = positionMs
-    const shot = cameraAt(shots, positionMs, cameraOptions, reducedMotion.matches)
-    if (stage.dataset.cameraAngle !== shot.angle) {
+    const shot = cameraAt(shots, positionMs, {
+      ...cameraOptions, preserveFullBody: cameraOptions.preserveFullBody || sourceFraming === 'full-body',
+    }, reducedMotion.matches)
+    if (stage.dataset.cameraAngle !== shot.angle || shotLabel.textContent !== `자동 카메라 · ${shot.label}`) {
       stage.dataset.cameraAngle = shot.angle
       shotLabel.textContent = `자동 카메라 · ${shot.label}`
     }
@@ -160,12 +176,14 @@ export function createPerformancePlayer({ stage, portrait, audio, modelStatus, o
       updateCameraPlan()
     },
 
-    setPortrait(value) {
-      if (value === source) return
+    setPortrait(value, framing) {
+      if (value === source && framing === sourceFraming) return
       source = value
+      sourceFraming = framing
       const version = ++revision
       portrait.hidden = !value
       stage.classList.toggle('has-avatar', Boolean(value))
+      stage.classList.toggle('avatar-full-body', framing === 'full-body')
       stage.dataset.cutout = value ? 'pending' : 'none'
       if (modelStatus) modelStatus.textContent = value ? '아바타 배경을 분리하고 있습니다…' : ''
       if (!value) {
@@ -175,7 +193,7 @@ export function createPerformancePlayer({ stage, portrait, audio, modelStatus, o
       }
       portrait.src = value
       updateMotion()
-      void avatarCutout(value).then(result => {
+      void avatarCutout(value, framing === 'full-body').then(result => {
         if (version !== revision) return
         portrait.src = result
         stage.dataset.cutout = 'ready'

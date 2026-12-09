@@ -48,6 +48,11 @@
         <form id="avatar-generate" class="stack-form">
           <label for="avatar-prompt">아바타 프롬프트</label>
           <textarea id="avatar-prompt" name="prompt" minlength="3" maxlength="400" placeholder="예: 차분한 신스팝 가수, 웨이브 헤어와 코발트 의상" required></textarea>
+          <label for="avatar-framing">아바타 구도</label>
+          <select id="avatar-framing" name="framing">
+            <option value="full-body">전신 · 무대 공연용</option>
+            <option value="portrait">상반신</option>
+          </select>
           <button class="button primary" type="submit" disabled>Google Gemini로 시안 3개 생성</button>
         </form>
         <p class="status-line" id="avatar-generation-status" role="status" aria-atomic="true"></p>

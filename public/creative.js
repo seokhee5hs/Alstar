@@ -116,6 +116,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   function avatarCard(candidate, index) {
     const label = document.createElement('label')
     label.className = 'avatar-option'
+    if (batch.framing === 'full-body') label.classList.add('avatar-option-full-body')
     const image = new Image()
     image.src = candidate.imageUrl ?? portrait(candidate.identityRef, candidate.style)
     image.alt = `아바타 시안 ${index + 1}`
@@ -260,8 +261,8 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     }
   }
 
-  formAction(avatarGenerate, ({ prompt }, id) => applyGeneratedAvatars(() => request(base + '/avatars/generate', {
-    method: 'POST', body: { id, prompt }, googleKey, signal: AbortSignal.timeout(15_000),
+  formAction(avatarGenerate, ({ prompt, framing }, id) => applyGeneratedAvatars(() => request(base + '/avatars/generate', {
+    method: 'POST', body: { id, prompt, framing }, googleKey, signal: AbortSignal.timeout(15_000),
   })), avatarStatus, () => Boolean(googleKey))
   if (library.activeAvatarJob) {
     avatarSubmit.disabled = true
@@ -297,7 +298,9 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
       avatarPhoto = url
       const image = await request(url, { media: true })
       selectAsset('avatar', { ...avatar, ...style }, image)
-      el('motion-demo-avatar').src = avatarPhoto
+      const motionAvatar = el('motion-demo-avatar')
+      motionAvatar.src = avatarPhoto
+      motionAvatar.classList.toggle('avatar-full-body', avatar.framing === 'full-body')
       status.textContent = `${avatar.name} 아바타를 공연에 연결했습니다.`
     } catch (error) {
       status.textContent = error.message

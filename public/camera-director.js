@@ -25,10 +25,12 @@ export function planCamera(seed, durationMs) {
   return shots
 }
 
-export function cameraAt(shots, positionMs, { genre, bpm, motion, outfit } = {}, reducedMotion = false) {
+export function cameraAt(shots, positionMs, { genre, bpm, motion, outfit, preserveFullBody } = {}, reducedMotion = false) {
   const shot = reducedMotion ? undefined : shots.findLast(item => item.at <= positionMs)
   const angle = shot?.angle ?? 'wide'
   const frame = { angle, label: shotNames[angle], zoom: 1, height: 50, pan: 0 }
+  if (preserveFullBody && angle === 'medium') return { ...frame, label: '전신 · 미디엄', zoom: 1.03 }
+  if (preserveFullBody && angle === 'close') return { ...frame, label: '전신 · 근접', zoom: 1.06 }
   if (angle === 'medium') return { ...frame, zoom: 1.18, height: 43 }
   if (angle === 'close') return { ...frame, zoom: 1.42, height: closeOrigins[outfit] ?? 36 }
   if (angle !== 'tracking') return frame
@@ -36,5 +38,5 @@ export function cameraAt(shots, positionMs, { genre, bpm, motion, outfit } = {},
   const tempo = Number.isFinite(bpm) ? Math.max(72, Math.min(150, bpm)) : 100
   const beatsPerSweep = genre === 'R&B' || motion === 'glide' ? 8 : genre === 'K-pop' || motion === 'pulse' ? 4 : 6
   const phase = (positionMs - shot.at) / 60_000 * tempo / beatsPerSweep * Math.PI * 2
-  return { ...frame, zoom: 1.15, height: 46, pan: Math.sin(phase) * 3 }
+  return { ...frame, zoom: preserveFullBody ? 1.04 : 1.15, height: preserveFullBody ? 50 : 46, pan: Math.sin(phase) * 3 }
 }
