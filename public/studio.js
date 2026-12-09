@@ -604,6 +604,7 @@ async function showStageLobby(showcaseId, practiceEnabled) {
   document.querySelector('#stage-lobby-page').hidden = false
   const list = document.querySelector('#open-stage-list')
   const status = document.querySelector('#stage-lobby-status')
+  const refreshStatus = document.querySelector('#stage-lobby-refresh-status')
   const refreshButton = document.querySelector('#reload-stages')
   const picker = document.querySelector('#guest-picker')
   const select = document.querySelector('#guest-performance')
@@ -621,6 +622,9 @@ async function showStageLobby(showcaseId, practiceEnabled) {
 
   let joining = false
   let refreshing = false
+  let revision = 0
+  let previousChoices
+  let previousRooms
   const canEnter = !verificationRequired || account.emailVerified
   if (!canEnter) status.append(link('이메일 인증 후 참가', accountHref(back)))
 
@@ -632,6 +636,7 @@ async function showStageLobby(showcaseId, practiceEnabled) {
       return
     }
     joining = true
+    revision++
     control.disabled = true
     status.textContent = '경기 편성 중…'
     try {
@@ -648,26 +653,40 @@ async function showStageLobby(showcaseId, practiceEnabled) {
   async function refresh() {
     if (refreshing || joining) return
     refreshing = true
+    const readRevision = revision
     refreshButton.disabled = true
     try {
       const [rooms, performances] = await Promise.all([request(`${root}/open-stages`), request(`${root}/performances`)])
+      if (readRevision !== revision) return
+      refreshStatus.hidden = true
       const pending = performances.some(performance => performance.status === 'WAITING')
       const ready = performances.filter(performance => performance.status === 'READY')
-      const selected = select.value
-      select.replaceChildren(new Option('공연 선택', ''), ...ready.map(performance => new Option(`${performance.artist} · ${performance.title}`, performance.id)))
-      select.value = ready.some(performance => performance.id === selected) ? selected : ready.length === 1 ? ready[0].id : ''
+      const choices = ready.map(performance => [performance.id, `${performance.artist} · ${performance.title}`])
+      const nextChoices = JSON.stringify(choices)
+      if (nextChoices !== previousChoices) {
+        previousChoices = nextChoices
+        const selected = select.value
+        select.replaceChildren(new Option('공연 선택', ''), ...choices.map(([id, label]) => new Option(label, id)))
+        select.value = ready.some(performance => performance.id === selected) ? selected : ready.length === 1 ? ready[0].id : ''
+      }
       picker.hidden = !canEnter || pending || !ready.length || !rooms.length
+      const visibleRooms = rooms.map(room => [room.id, room.stage?.title ?? '기본 무대', `${room.artist} · ${room.title}`])
+      const nextRooms = JSON.stringify([visibleRooms, pending, Boolean(ready.length)])
+      if (nextRooms === previousRooms) return
+      previousRooms = nextRooms
       if (!rooms.length) list.replaceChildren(node('p', '다른 아티스트가 연 무대가 아직 없습니다.', 'muted'))
-      else list.replaceChildren(...rooms.map(room => {
-        const { item, actions } = row(room.stage?.title ?? '기본 무대', `${room.artist} · ${room.title}`)
-        if (canEnter && !pending && ready.length) actions.append(button('이 무대에 참가', event => void join(room.id, event.currentTarget), 'primary'))
+      else list.replaceChildren(...visibleRooms.map(([roomId, title, description]) => {
+        const { item, actions } = row(title, description)
+        if (canEnter && !pending && ready.length) actions.append(button('이 무대에 참가', event => void join(roomId, event.currentTarget), 'primary'))
         return item
       }))
       if (canEnter && rooms.length && (pending || !ready.length)) {
         list.append(link(pending ? '내 공연에서 대기 신청 관리' : '참가할 내 공연 만들기', '/studio#my-performances'))
       }
     } catch (error) {
-      status.textContent = error.message
+      if (readRevision !== revision) return
+      refreshStatus.textContent = `무대 목록을 갱신하지 못했습니다. ${error.message}`
+      refreshStatus.hidden = false
     } finally {
       refreshing = false
       refreshButton.disabled = false
@@ -676,6 +695,12 @@ async function showStageLobby(showcaseId, practiceEnabled) {
 
   refreshButton.addEventListener('click', refresh)
   await refresh()
+  setInterval(() => {
+    if (document.visibilityState === 'visible') void refresh()
+  }, 5000)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void refresh()
+  })
 }
 
 async function showArena() {
