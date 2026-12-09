@@ -24,6 +24,7 @@ const errorText = {
   CREATIVE_MODEL_MISSING: '이 서버에 무료 생성 모델이 아직 설치되지 않았습니다.',
   CREATIVE_GENERATED_STYLE_FIXED: 'AI가 생성한 이미지는 저장한 헤어와 의상으로 재사용합니다.',
   CREATIVE_GOOGLE_KEY_FORMAT: 'Google AI Studio에서 발급받은 API 키를 확인해 주세요.',
+  CREATIVE_GOOGLE_KEY_REQUIRED: '아바타 시안을 생성하려면 Google API 키를 적용해 주세요.',
   CREATIVE_GOOGLE_KEY_REJECTED: 'Google이 API 키를 거부했습니다. Google AI Studio에서 유효한 키를 확인해 스튜디오에 다시 적용해 주세요.',
   CREATIVE_GOOGLE_ACCESS: 'Google에서 요청을 거부했습니다. API 키와 모델 사용 권한, 결제 설정을 확인해 주세요.',
   CREATIVE_GOOGLE_QUOTA: 'Google이 사용 한도 초과로 요청을 거부했습니다. AI Studio에서 이 키가 속한 프로젝트의 모델별 한도를 확인해 주세요.',

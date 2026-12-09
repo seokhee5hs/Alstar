@@ -33,9 +33,9 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   const keyInput = el('google-api-key')
   const keyStatus = el('google-key-status')
   const keyBadge = el('google-key-badge')
-  const avatarEngine = el('avatar-engine')
+  const avatarKeyHint = el('avatar-key-hint')
   const musicEngine = el('music-engine')
-  const localAvatarCopy = avatarEngine.textContent
+  const avatarKeyHintDefault = avatarKeyHint.textContent
   const localMusicCopy = musicEngine.textContent
   const selections = { avatar: '', music: '', motion: '' }
   let library = await request(base)
@@ -45,9 +45,10 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   let motionPreview
   let currentTab
   let googleKey = ''
+  let avatarRunning = false
 
   function showKeyStatus() {
-    keyStatus.textContent = googleKey ? 'Google 키 적용됨 · 이 페이지에서만 사용합니다.' : '현재 무료 로컬 생성 엔진 사용 중'
+    keyStatus.textContent = googleKey ? 'Google 키 적용됨 · 이 페이지에서만 사용합니다.' : 'Google 키를 적용해 주세요.'
     if (keyInput.value.trim() !== googleKey) keyStatus.textContent += ' 입력한 키를 사용하려면 적용 버튼을 눌러 주세요.'
   }
 
@@ -57,7 +58,8 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     showKeyStatus()
     keyBadge.hidden = !value
     el('clear-google-key').hidden = !value
-    avatarEngine.textContent = value ? 'Google Gemini 이미지 모델이 2D 아바타 시안 3개를 각각 생성합니다.' : localAvatarCopy
+    avatarKeyHint.textContent = value ? 'Google Gemini가 프롬프트를 바탕으로 2D 아바타 시안 3장을 생성합니다.' : avatarKeyHintDefault
+    avatarSubmit.disabled = !value || avatarRunning
     musicEngine.textContent = value ? 'Google Lyria가 MP3를 생성합니다. 장르와 BPM은 목표이며, 선택한 길이로 다듬어 저장합니다.' : localMusicCopy
     musicGenerate.querySelector('button[type=submit]').textContent = value ? 'Google Lyria로 음원 생성' : '무료 음원 생성'
     for (const form of [avatarGenerate, musicGenerate]) form.dispatchEvent(new Event('input'))
@@ -200,13 +202,13 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     return request(base + path, { method: 'POST', body, googleKey: key })
   }
 
-  function formAction(form, handler, feedback = status) {
+  function formAction(form, handler, feedback = status, canSubmit = () => true) {
     const submit = form.querySelector('button[type=submit]')
     let requestId
     form.addEventListener('input', () => { requestId = undefined })
     form.addEventListener('submit', async event => {
       event.preventDefault()
-      if (submit.disabled) return
+      if (submit.disabled || !canSubmit()) return
       submit.disabled = true
       feedback.textContent = ''
       try {
@@ -217,7 +219,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
       } catch (error) {
         feedback.textContent = error.message
       } finally {
-        submit.disabled = false
+        submit.disabled = !canSubmit()
         updateBalance()
       }
     })
@@ -235,6 +237,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   }
 
   async function applyGeneratedAvatars(getResult) {
+    avatarRunning = true
     avatarSubmit.textContent = '시안 생성 중…'
     avatarStatus.textContent = '아바타 생성 요청을 보내고 있습니다…'
     try {
@@ -250,18 +253,19 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
       drawBatch()
       avatarStatus.textContent = '시안 3개를 준비했습니다. 아래에서 사용할 아바타를 선택해 저장하세요.'
     } finally {
+      avatarRunning = false
       avatarSubmit.textContent = avatarSubmitLabel
     }
   }
 
   formAction(avatarGenerate, ({ prompt }, id) => applyGeneratedAvatars(() => request(base + '/avatars/generate', {
     method: 'POST', body: { id, prompt }, googleKey, signal: AbortSignal.timeout(15_000),
-  })), avatarStatus)
+  })), avatarStatus, () => Boolean(googleKey))
   if (library.activeAvatarJob) {
     avatarSubmit.disabled = true
     void applyGeneratedAvatars(() => ({ state: 'generating', id: library.activeAvatarJob }))
       .catch(error => { avatarStatus.textContent = error.message })
-      .finally(() => { avatarSubmit.disabled = false })
+      .finally(() => { avatarSubmit.disabled = !googleKey })
   }
 
   formAction(batchForm, async ({ name, candidate }) => {

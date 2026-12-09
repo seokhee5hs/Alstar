@@ -8,7 +8,6 @@ import { createApi } from '../src/api.ts'
 import { issueSession, openDatabase } from '../src/db.ts'
 import { createMatchService } from '../src/matches.ts'
 import { createStudio } from '../src/studio.ts'
-import { localGeneration } from '../src/generation.ts'
 
 function tone(hz: number) {
   const rate = 16000
@@ -43,11 +42,18 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   let now = Date.UTC(2026, 0, 1)
   const verification = new Map<string, string>()
   const fixturePortrait = execFileSync('ffmpeg', ['-v', 'error', '-i', 'public/avatars/0-wave-noir.webp', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'])
+  const googleKey = 'example_studio_google_key_for_tests'
   const server = createApi(db, () => now, undefined, true, true, {
     async send(address, purpose, token) {
       if (purpose === 'verify-email') verification.set(address, token)
     },
-  }, { ...localGeneration, avatarsReady: () => true, avatars: async () => [fixturePortrait, fixturePortrait, fixturePortrait] })
+  }, undefined, {
+    async avatars(key) {
+      assert.equal(key, googleKey)
+      return [fixturePortrait, fixturePortrait, fixturePortrait]
+    },
+    async song() { throw new Error('Expected Magenta for this test') },
+  })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(async () => {
@@ -58,11 +64,12 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   assert.ok(address && typeof address === 'object')
   const base = `http://127.0.0.1:${address.port}`
   const studio = '/api/v1/studio'
-  async function call(path: string, method = 'GET', token?: string, body?: FormData | string) {
+  async function call(path: string, method = 'GET', token?: string, body?: FormData | string, genKey?: string) {
     const headers: Record<string, string> = {}
     if (token) headers.cookie = token
     if (method === 'POST' || method === 'DELETE') headers['x-alter-stage-account'] = '1'
     if (typeof body === 'string') headers['content-type'] = 'application/json'
+    if (genKey) headers['x-alter-stage-google-key'] = genKey
     return fetch(base + path, { method, headers, body })
   }
   const password = 'verified test password'
@@ -118,16 +125,16 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const jobId = randomUUID()
   const generate = JSON.stringify({ id: jobId, prompt: '웨이브 헤어, 코발트 재킷' })
   const initial = await (await call(creative, 'GET', b)).json()
-  assert.equal((await call(creative + '/avatars/generate', 'POST', b, generate)).status, 202)
+  assert.equal((await call(creative + '/avatars/generate', 'POST', b, generate, googleKey)).status, 202)
   const batch = await (await call(`${creative}/avatars/jobs/${jobId}`, 'GET', b)).json()
   assert.equal(batch.state, 'complete')
-  assert.equal(batch.batch.provider, 'bk-sdm')
+  assert.equal(batch.batch.provider, 'google-gemini')
   assert.equal(batch.batch.candidates.length, 3)
   assert.equal(new Set(batch.batch.candidates.map((avatar: { identityRef: number }) => avatar.identityRef)).size, 3)
   assert.equal(batch.tokens, initial.tokens)
   assert.equal((await call(batch.batch.candidates[0].imageUrl, 'GET', a)).status, 404)
   assert.equal((await call(batch.batch.candidates[0].imageUrl, 'GET', b)).headers.get('content-type'), 'image/png')
-  assert.equal((await (await call(creative + '/avatars/generate', 'POST', b, generate)).json()).tokens, batch.tokens)
+  assert.equal((await (await call(creative + '/avatars/generate', 'POST', b, generate, googleKey)).json()).tokens, batch.tokens)
   const choose = JSON.stringify({ jobId, candidate: 0, name: 'Artist Two' })
   assert.equal((await call(creative + '/avatars/save', 'POST', a, choose)).status, 404)
   const avatar = await (await call(creative + '/avatars/save', 'POST', b, choose)).json()

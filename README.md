@@ -137,16 +137,16 @@ SMTP 설정이 없으면 가입과 로그인은 가능하지만 인증 메일과
 
 로그인하면 스튜디오에서 아래 세 도구를 사용할 수 있습니다.
 
-- **아바타** — 서버의 BK-SDM Tiny 모델이 프롬프트에서 2D 초상 시안 3개를 생성합니다. 한 묶음에서 하나를 보관함에 저장하며, 생성 이미지는 얼굴·의상·헤어를 함께 유지한 채 공연에 재사용됩니다. 기존 프리셋 아바타의 스타일 변경도 지원합니다. CPU에서는 몇 분 걸릴 수 있습니다. [BK-SDM Tiny와 모델 이용 조건](https://huggingface.co/nota-ai/bk-sdm-tiny)
+- **아바타** — Google API 키를 적용하면 Gemini 3.1 Flash Image가 2D 초상 시안 3개를 생성합니다. 한 묶음에서 하나를 보관함에 저장하며, 생성 이미지는 얼굴·의상·헤어를 함께 유지한 채 공연에 재사용됩니다. 기존 프리셋 아바타의 스타일 변경도 지원합니다.
 - **수노** — 서버의 Magenta Basic RNN이 멜로디를 생성하고, 장르·BPM·길이에 맞춰 8–30초 반주 WAV로 저장합니다. 미리 듣거나 현재 공연에 바로 적용할 수 있습니다. 보컬과 가사는 생성 범위에서 제외됩니다. [Magenta MusicRNN](https://github.com/magenta/magenta-js/tree/master/music#musicrnn)
 
-아바타와 음원 생성에는 계정 토큰, 외부 API 키 또는 서비스 구독이 필요하지 않습니다. `npm run studio:setup`은 모델을 설치하고 파일 해시를 확인합니다. 기존 모델 환경에 생성 모델만 추가하려면 `bash scripts/setup-generators.sh`를 실행합니다. 기본 이미지 실행 파일은 Ubuntu 24.04 호환 Linux x86-64용입니다. 다른 플랫폼에서는 호환되는 `stable-diffusion.cpp` 실행 파일의 경로를 `ALTER_STAGE_DIFFUSION_CLI`로 지정합니다.
+`npm run studio:setup`은 서버의 음원 생성과 분석에 필요한 모델을 설치하고 파일 해시를 확인합니다. 음원 생성 모델만 추가하려면 `bash scripts/setup-generators.sh`를 실행합니다.
 
 ### Google API 키로 생성
 
 HTTPS 스튜디오의 **Google 생성 · API 키 입력**에서 Google AI Studio 키를 입력하고 **Google 키 적용**을 선택합니다. 아바타 시안 3장은 Gemini 3.1 Flash Image에 한 장씩 요청합니다. **수노** 메뉴의 음원은 Lyria 3 Clip이 생성합니다. 장르와 BPM은 목표로 전달되며, MP3는 선택한 공연 길이로 다듬어 보관합니다. 두 모델 모두 유료 API 프로젝트와 모델별 할당량이 필요합니다. [Google API 요금표](https://ai.google.dev/gemini-api/docs/pricing) · [AI Studio 모델별 한도](https://aistudio.google.com/rate-limit)
 
-키는 현재 페이지의 메모리에만 유지하고, 생성 요청에서만 서버에 전달합니다. 서버는 키를 Google 요청에 사용한 뒤 저장하지 않습니다. **키 지우기** 또는 새로고침 후 새 요청은 무료 로컬 생성으로 돌아갑니다. 이미 시작한 작업은 끝까지 진행되며 만든 이미지와 음원은 보관함에서 다시 사용할 수 있습니다. 프록시를 쓰는 Node.js 24 환경에서는 필요 시 `NODE_USE_ENV_PROXY=1`을 설정합니다.
+키는 현재 페이지의 메모리에만 유지하고, 생성 요청에서만 서버에 전달합니다. 서버는 키를 Google 요청에 사용한 뒤 저장하지 않습니다. **키 지우기** 또는 새로고침 후에는 아바타 생성 버튼이 비활성화되고, 음원 생성은 Magenta를 사용합니다. 이미 시작한 작업은 끝까지 진행되며 만든 이미지와 음원은 보관함에서 다시 사용할 수 있습니다. 프록시를 쓰는 Node.js 24 환경에서는 필요 시 `NODE_USE_ENV_PROXY=1`을 설정합니다.
 - **안무** — 프롬프트와 BPM으로 2D 사진에 적용하는 움직임 프리셋을 제안합니다. 선택한 안무는 공연 등록 시 함께 고정됩니다.
 
 이미지와 음원은 직접 업로드하는 방식과 생성한 항목을 혼합할 수 있습니다. 공개 권한을 가진 파일만 등록할 수 있는 확인 절차를 유지합니다. 이미 등록한 공연은 등록할 당시의 아바타 스타일과 안무를 사용합니다.

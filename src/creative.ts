@@ -165,12 +165,12 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
     musicJob,
 
     generateAvatars(owner: string, input: z.infer<typeof avatarPrompt>, key?: string) {
+      if (!key) throw new DomainError(400, 'CREATIVE_GOOGLE_KEY_REQUIRED')
       if (findJob<AvatarBatch>(input.id, owner, 'avatar') || (jobs.has(input.id) && !jobs.get(input.id)?.error)) {
         return avatarJob(owner, input.id)
       }
       if (activeAvatarJob) throw new DomainError(429, 'CREATIVE_GENERATOR_BUSY')
       requireJobSpace(input.id, owner)
-      if (!key && !generation.avatarsReady()) throw new DomainError(503, 'CREATIVE_MODEL_MISSING')
       const preferred: Style = {
         hair: /웨이브|곱슬|wavy|wave/i.test(input.prompt) ? 'wave'
           : /올림|포니|가르마|swept|ponytail/i.test(input.prompt) ? 'swept' : 'straight',
@@ -178,15 +178,13 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
           : /핑크|분홍|장미|rose|pink/i.test(input.prompt) ? 'rose' : 'noir',
       }
       const batch: AvatarBatch = {
-        ...input, provider: key ? 'google-gemini' : 'bk-sdm',
+        ...input, provider: 'google-gemini',
         candidates: [0, 1, 2].map(index => ({ identityRef: index, style: preferred, imageUrl: generatedPortrait(input.id, index) })),
       }
       activeAvatarJob = input.id
-      const description = `${input.prompt}, ${preferred.hair} hair, ${preferred.outfit === 'noir' ? 'black' : preferred.outfit} stage jacket`
       startJob(input.id, owner, 'avatar', async job => {
-        job.completed = key ? 0 : undefined
-        const images = await (key ? google.avatars(key, input.prompt, completed => { job.completed = completed })
-          : generation.avatars(description, seed(input.id)))
+        job.completed = 0
+        const images = await google.avatars(key, input.prompt, completed => { job.completed = completed })
         if (images.length !== batch.candidates.length) throw new Error('Incomplete portrait batch')
         writeTransaction(db, () => {
           saveJob(owner, 'avatar', batch)

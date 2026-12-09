@@ -63,6 +63,10 @@ test('Google generation uses the temporary key only upstream and saves reusable 
   assert.equal(signup.status, 201)
   cookie = signup.headers.getSetCookie()[0]!.split(';')[0]!
   const avatar = { id: randomUUID(), prompt: 'a fictional singer in violet' }
+  const missingKey = await call(base + '/avatars/generate', avatar)
+  assert.equal(missingKey.status, 400)
+  assert.equal((await missingKey.json()).code, 'CREATIVE_GOOGLE_KEY_REQUIRED')
+  assert.deepEqual(calls, [])
   assert.equal((await call(base + '/avatars/generate', avatar, 'invalid')).status, 400)
   const started = await call(base + '/avatars/generate', avatar, key)
   assert.equal(started.status, 202)
