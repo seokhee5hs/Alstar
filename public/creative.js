@@ -29,6 +29,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   const avatarSubmit = avatarGenerate.querySelector('button[type=submit]')
   const avatarSubmitLabel = avatarSubmit.textContent
   const musicGenerate = el('music-generate')
+  const musicGenre = el('music-genre')
   const musicStatus = el('music-generation-status')
   const keyInput = el('google-api-key')
   const keyStatus = el('google-key-status')
@@ -47,6 +48,21 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   let googleKey = ''
   let avatarRunning = false
   let stages
+  const genreLabels = new Map(library.musicGenres.map(genre => [genre.id, genre.label]))
+  const localGenres = document.createElement('optgroup')
+  const googleGenres = document.createElement('optgroup')
+  localGenres.label = '기본 장르'
+  googleGenres.label = 'Google Lyria 장르'
+  for (const genre of library.musicGenres) {
+    const group = genre.local ? localGenres : googleGenres
+    group.append(new Option(genre.label, genre.id))
+  }
+  googleGenres.disabled = true
+  musicGenre.replaceChildren(localGenres, googleGenres)
+  let lastLocalGenre = musicGenre.value
+  musicGenre.addEventListener('change', () => {
+    if (musicGenre.selectedOptions[0]?.parentElement === localGenres) lastLocalGenre = musicGenre.value
+  })
 
   function showKeyStatus() {
     keyStatus.textContent = googleKey ? 'Google 키 적용됨 · 이 페이지에서만 사용합니다.' : 'Google 키를 적용해 주세요.'
@@ -62,6 +78,8 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     avatarKeyHint.textContent = value ? 'Google Gemini가 프롬프트를 바탕으로 2D 아바타 시안 3장을 생성합니다.' : avatarKeyHintDefault
     avatarSubmit.disabled = !value || avatarRunning
     stages?.syncKey()
+    googleGenres.disabled = !value
+    if (!value && musicGenre.selectedOptions[0]?.parentElement === googleGenres) musicGenre.value = lastLocalGenre
     musicEngine.textContent = value ? 'Google Lyria가 MP3를 생성합니다. 장르와 BPM은 목표이며, 선택한 길이로 다듬어 저장합니다.' : localMusicCopy
     musicGenerate.querySelector('button[type=submit]').textContent = value ? 'Google Lyria로 음원 생성' : '무료 음원 생성'
     for (const form of [avatarGenerate, musicGenerate]) form.dispatchEvent(new Event('input'))
@@ -189,7 +207,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     el('motion-library').hidden = library.motions.length === 0
     options(el('saved-avatar'), library.avatars, item => item.name, selections.avatar)
     pickSavedAvatar()
-    options(el('saved-music'), library.songs, song => `${song.title} · ${song.genre} · ${song.bpm} BPM`, selections.music)
+    options(el('saved-music'), library.songs, song => `${song.title} · ${genreLabels.get(song.genre) ?? song.genre} · ${song.bpm} BPM`, selections.music)
     syncAudio()
     setTrackOptions(library.songs)
     selections.motion = options(el('saved-motion'), library.motions,

@@ -89,13 +89,13 @@
         </form>
       </section>
       <section class="creative-panel" id="creative-music" aria-label="수노 음원 생성" hidden>
-        <p class="muted" id="music-engine">무료 생성 엔진 Magenta가 장르와 분위기를 반영해 멜로디를 만들고, 반주 WAV로 저장합니다. 기본 토큰은 차감되지 않습니다.</p>
+        <p class="muted" id="music-engine">무료 Magenta는 기본 장르의 반주 WAV를 만듭니다. 트로트·힙합·레게 등은 Google 키를 적용하면 선택할 수 있습니다.</p>
         <form id="music-generate" class="stack-form">
           <label for="music-title">곡 제목</label><input id="music-title" name="title" maxlength="48" required>
           <label for="music-prompt">음원 프롬프트</label>
           <textarea id="music-prompt" name="prompt" minlength="3" maxlength="400" placeholder="예: 몽환적인 밤하늘을 그리는 신스팝" required></textarea>
           <div class="creative-fields">
-            <label>장르<select name="genre"><option>Synth pop</option><option>K-pop</option><option>R&amp;B</option></select></label>
+            <label>장르<select id="music-genre" name="genre" required></select></label>
             <label>템포(BPM)<input name="bpm" type="number" min="72" max="150" value="116" required></label>
             <label>길이(초)<input name="seconds" type="number" min="8" max="30" value="14" required></label>
           </div>

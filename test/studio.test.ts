@@ -159,7 +159,7 @@ test('creator media uploads pair two owners for real AI judging and audience vot
     jobId, candidate: 1, name: 'Rejected extra',
   }))).status, 409)
   const song = await (await call(creative + '/music', 'POST', b, JSON.stringify({
-    id: randomUUID(), prompt: '신스팝 야경', title: 'Synthetic Night', genre: 'Synth pop', bpm: 116, seconds: 8,
+    id: '00000000-0000-4000-8000-000000000001', prompt: '신스팝 야경', title: 'Synthetic Night', genre: 'Synth pop', bpm: 116, seconds: 8,
   }))).json()
   assert.equal(song.provider, 'magenta')
   assert.ok(new Set(song.melody).size > 3)

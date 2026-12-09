@@ -20,8 +20,24 @@ export const moveStyles = ['sway', 'pulse', 'glide'] as const
 const style = { hair: z.enum(hairStyles), outfit: z.enum(outfits) }
 export const avatarPrompt = z.strictObject({ id: request, prompt, framing: avatarFraming.default('portrait') })
 export const saveAvatar = z.strictObject({ jobId: request, candidate: z.number().int().min(0).max(2), name })
+const genreStyles = {
+  'Synth pop': { label: '신스팝', guidance: 'Layer melodic synthesizers and a steady electronic beat.', local: true },
+  'K-pop': { label: 'K-pop', guidance: 'Build a rhythmic verse and a distinct, memorable pop hook.', local: true },
+  'R&B': { label: 'R&B', guidance: 'Use a laid-back groove, syncopation, and soulful extended harmony.', local: true },
+  'Korean trot': { label: '한국 트로트', guidance: 'Use the characteristic Korean trot two-beat pulse, a singable refrain, and expressive melodic bends.' },
+  'Hip-hop': { label: '힙합', guidance: 'Anchor the track with a heavy kick, crisp snare, syncopated hi-hats, and space for rhythmic vocal phrasing.' },
+  'Reggae': { label: '레게', guidance: 'Use offbeat guitar or organ chords, prominent melodic bass, and a relaxed one-drop groove.' },
+  'Ballad': { label: '발라드', guidance: 'Center a lyrical melody over piano or guitar, with a gradual dynamic build.' },
+  'Rock': { label: '록', guidance: 'Use electric guitar riffs, bass, and a live-kit backbeat.' },
+  'Jazz': { label: '재즈', guidance: 'Use extended chord voicings and an improvisatory lead over a swinging rhythm section.' },
+  'EDM': { label: 'EDM', guidance: 'Use a four-on-the-floor kick, electronic textures, and a buildup into a short drop.' },
+  'Latin pop': { label: '라틴 팝', guidance: 'Use syncopated Latin percussion and a catchy pop melody.' },
+  'Korean traditional fusion': { label: '국악 퓨전', guidance: 'Blend Korean traditional melodic phrasing and instruments such as gayageum or janggu with a contemporary arrangement.' },
+} satisfies Record<string, { label: string; guidance: string; local?: boolean }>
+const genreIds = Object.keys(genreStyles) as (keyof typeof genreStyles)[]
+const musicGenres = genreIds.map(id => ({ id, label: genreStyles[id].label, local: 'local' in genreStyles[id] }))
 export const musicPrompt = z.strictObject({
-  id: request, prompt, title: name, genre: z.enum(['K-pop', 'Synth pop', 'R&B']),
+  id: request, prompt, title: name, genre: z.enum(genreIds),
   bpm: z.number().int().min(72).max(150), seconds: z.number().int().min(8).max(30),
 })
 export const motionPrompt = z.strictObject({
@@ -153,7 +169,7 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
         ? Boolean(db.prepare('SELECT 1 FROM studio_avatars WHERE account_id = ? AND job_id = ?').get(owner, lastBatch.id))
         : false
       return {
-        tokens: tokenBalance(db, owner), avatarCost: 0, avatars,
+        tokens: tokenBalance(db, owner), avatarCost: 0, avatars, musicGenres,
         activeAvatarJob: activeAvatarJob && jobs.get(activeAvatarJob)?.owner === owner ? activeAvatarJob : null,
         activeMusicJob: [...jobs].find(([, job]) => job.kind === 'music' && job.owner === owner && !job.error)?.[0] ?? null,
         songs: recent.filter(row => row.kind === 'music').map(row => JSON.parse(row.result_json as string) as Song),
@@ -223,6 +239,7 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
     },
 
     async generateSong(owner: string, input: z.infer<typeof musicPrompt>) {
+      if (!('local' in genreStyles[input.genre])) throw new DomainError(400, 'CREATIVE_MUSIC_GENRE_REQUIRES_GOOGLE')
       const existing = findJob<Song>(input.id, owner, 'music')
       if (existing) return existing
       requireJobSpace(input.id, owner)
@@ -250,7 +267,7 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
       }
       activeMelodies++
       startJob(input.id, owner, 'music', async () => {
-        const prompt = `Compose an original studio track in ${input.genre} with a target tempo of ${input.bpm} BPM. Use these musical directions, including vocals if specified: ${input.prompt}`
+        const prompt = `Compose an original studio track in ${input.genre} with a target tempo of ${input.bpm} BPM. ${genreStyles[input.genre].guidance} Use these musical directions, including vocals if specified: ${input.prompt}`
         const bytes = await google.song(key, prompt, input.seconds)
         writeTransaction(db, () => {
           saveJob<Song>(owner, 'music', { ...input, provider: 'google-lyria' })

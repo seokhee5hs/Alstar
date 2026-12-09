@@ -17,6 +17,7 @@ test('Google generation uses the temporary key only upstream and saves reusable 
   const photo = readFileSync(new URL('../public/avatars/0-wave-noir.webp', import.meta.url))
   const music = readFileSync(new URL('../public/show.mp3', import.meta.url))
   const calls: string[] = []
+  const musicPrompts: string[] = []
   const google = createGoogleGeneration(async (url, init) => {
     assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/interactions')
     assert.equal(new Headers(init?.headers).get('x-goog-api-key'), key)
@@ -30,6 +31,7 @@ test('Google generation uses the temporary key only upstream and saves reusable 
       assert.match(body.input, /soles of both shoes/)
     }
     calls.push(body.model)
+    if (body.model === 'lyria-3-clip-preview') musicPrompts.push(body.input)
     const output = body.model === 'gemini-3.1-flash-image'
       ? { type: 'image', mime_type: 'image/webp', data: photo.toString('base64') }
       : { type: 'audio', mime_type: 'audio/mpeg', data: music.toString('base64') }
@@ -94,14 +96,31 @@ test('Google generation uses the temporary key only upstream and saves reusable 
   assert.equal(Buffer.from(await background.arrayBuffer()).readUInt16BE(0), 0xffd8)
   assert.equal((await call(stagePath, stageRequest, key)).status, 200)
   assert.deepEqual((await (await call('/api/v1/studio/stages')).json()).generated, [stage])
-  const request = { id: randomUUID(), title: 'Sample', prompt: 'synth music', genre: 'Synth pop', bpm: 115, seconds: 10 }
+  const request = { id: randomUUID(), title: 'Sample', prompt: 'an energetic instrumental', genre: 'Synth pop', bpm: 115, seconds: 10 }
   assert.equal((await call(base + '/music', request, key)).status, 202)
   const { song } = await finished(`${base}/music/${request.id}/job`)
   assert.equal(song.provider, 'google-lyria')
   const audio = await call(`${base}/music/${request.id}/audio`)
   assert.equal(audio.headers.get('content-type'), 'audio/mpeg')
   assert.ok((await audio.arrayBuffer()).byteLength > 1000)
-  assert.deepEqual(calls, [...Array<string>(4).fill('gemini-3.1-flash-image'), 'lyria-3-clip-preview'])
+  const extraGenres = [
+    ['Korean trot', '한국 트로트', 'two-beat pulse'],
+    ['Hip-hop', '힙합', 'syncopated hi-hats'],
+    ['Reggae', '레게', 'one-drop groove'],
+  ] as const
+  for (const [genre, label, guidance] of extraGenres) {
+    const track = { ...request, id: randomUUID(), genre }
+    const unavailable = await call(base + '/music', track)
+    assert.equal(unavailable.status, 400)
+    assert.equal((await unavailable.json()).code, 'CREATIVE_MUSIC_GENRE_REQUIRES_GOOGLE')
+    assert.equal((await call(base + '/music', track, key)).status, 202)
+    const saved = await finished(`${base}/music/${track.id}/job`)
+    assert.equal(saved.song.genre, genre)
+    assert.ok(musicPrompts.at(-1)?.includes(guidance))
+    const library = await (await call(base)).json()
+    assert.deepEqual(library.musicGenres.find((item: { id: string }) => item.id === genre), { id: genre, label, local: false })
+  }
+  assert.deepEqual(calls, [...Array<string>(4).fill('gemini-3.1-flash-image'), ...Array<string>(4).fill('lyria-3-clip-preview')])
   const rows = JSON.stringify(database.prepare('SELECT result_json FROM studio_creative_jobs').all())
   assert.ok(!rows.includes(key))
 })
