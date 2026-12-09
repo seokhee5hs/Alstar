@@ -29,7 +29,7 @@
         <form id="google-key-form" class="stack-form" autocomplete="off">
           <label for="google-api-key">Google AI Studio API 키</label>
           <input id="google-api-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200" aria-describedby="google-key-help">
-          <p class="muted" id="google-key-help">키는 이 페이지에서만 유지됩니다. Google 계정의 모델 권한과 사용량에 따라 비용이 발생할 수 있습니다.</p>
+          <p class="muted" id="google-key-help">키는 이 페이지에서만 유지됩니다. Gemini 3.1 Flash Image와 Lyria 3 Clip API를 사용하려면 Google 유료 프로젝트와 해당 모델의 할당량이 필요합니다. <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener noreferrer">AI Studio에서 한도 확인</a></p>
           <div class="actions">
             <button class="button outline" type="submit">Google 키 적용</button>
             <button class="button outline" id="clear-google-key" type="button" hidden>키 지우기</button>
@@ -96,6 +96,7 @@
           </div>
           <button class="button primary" type="submit">무료 음원 생성</button>
         </form>
+        <p class="status-line" id="music-generation-status" role="status" aria-atomic="true"></p>
         <div id="music-library" class="stack-form" hidden>
           <label for="saved-music">생성한 음원</label><select id="saved-music"></select>
           <audio id="generated-audio" controls preload="metadata"></audio>

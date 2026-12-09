@@ -29,6 +29,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   const avatarSubmit = avatarGenerate.querySelector('button[type=submit]')
   const avatarSubmitLabel = avatarSubmit.textContent
   const musicGenerate = el('music-generate')
+  const musicStatus = el('music-generation-status')
   const keyInput = el('google-api-key')
   const keyStatus = el('google-key-status')
   const keyBadge = el('google-key-badge')
@@ -310,26 +311,26 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     drawLibrary()
     try {
       await useSong(song)
-      status.textContent = `「${song.title}」 음원을 만들고 현재 공연에 자동 적용했습니다.`
+      musicStatus.textContent = `「${song.title}」 음원을 만들고 현재 공연에 자동 적용했습니다.`
     } catch (error) {
-      status.textContent = `음원은 보관함에 저장됐습니다. 적용을 다시 시도해 주세요. ${error.message}`
+      musicStatus.textContent = `음원은 보관함에 저장됐습니다. 적용을 다시 시도해 주세요. ${error.message}`
     }
   }
 
   formAction(musicGenerate, async ({ title, prompt, genre, bpm, seconds }, id) => {
     const key = googleKey
-    status.textContent = key ? 'Google Lyria가 음원을 생성하고 있습니다…' : 'Magenta가 멜로디를 생성하고 있습니다…'
+    musicStatus.textContent = key ? 'Google Lyria가 음원을 생성하고 있습니다…' : 'Magenta가 멜로디를 생성하고 있습니다…'
     const result = await post('/music', { id, title, prompt, genre, bpm: Number(bpm), seconds: Number(seconds) }, key)
     if (key) await applyGeneratedSong((await waitForGeneration(result, jobId => `/music/${jobId}/job`)).song)
     else await applyGeneratedSong(result)
-  })
+  }, musicStatus)
   if (library.activeMusicJob) {
     const submit = musicGenerate.querySelector('button[type=submit]')
     submit.disabled = true
-    status.textContent = 'Google Lyria가 음원을 생성하고 있습니다…'
+    musicStatus.textContent = 'Google Lyria가 음원을 생성하고 있습니다…'
     void waitForGeneration({ state: 'generating', id: library.activeMusicJob }, id => `/music/${id}/job`)
       .then(result => applyGeneratedSong(result.song))
-      .catch(error => { status.textContent = error.message })
+      .catch(error => { musicStatus.textContent = error.message })
       .finally(() => { submit.disabled = false })
   }
   el('saved-music').addEventListener('change', syncAudio)

@@ -144,7 +144,7 @@ SMTP 설정이 없으면 가입과 로그인은 가능하지만 인증 메일과
 
 ### Google API 키로 생성
 
-HTTPS 스튜디오의 **Google 생성 · API 키 입력**에서 Google AI Studio 키를 입력하고 **이 탭에서 Google 사용**을 선택합니다. 아바타 시안은 Gemini 3.1 Flash Image, **수노** 메뉴의 음원은 Lyria 3 Clip이 생성합니다. 장르와 BPM은 목표로 전달되며, MP3는 선택한 공연 길이로 다듬어 보관합니다. Google 프로젝트에 모델 접근 권한이 필요하며 사용량은 해당 프로젝트의 할당량 및 결제 정책을 따릅니다. [Google AI Studio 키](https://aistudio.google.com/apikey) · [Google 음악 생성 모델](https://ai.google.dev/gemini-api/docs/music-generation)
+HTTPS 스튜디오의 **Google 생성 · API 키 입력**에서 Google AI Studio 키를 입력하고 **Google 키 적용**을 선택합니다. 아바타 시안 3장은 Gemini 3.1 Flash Image에 한 장씩 요청합니다. **수노** 메뉴의 음원은 Lyria 3 Clip이 생성합니다. 장르와 BPM은 목표로 전달되며, MP3는 선택한 공연 길이로 다듬어 보관합니다. 두 모델 모두 유료 API 프로젝트와 모델별 할당량이 필요합니다. [Google API 요금표](https://ai.google.dev/gemini-api/docs/pricing) · [AI Studio 모델별 한도](https://aistudio.google.com/rate-limit)
 
 키는 현재 페이지의 메모리에만 유지하고, 생성 요청에서만 서버에 전달합니다. 서버는 키를 Google 요청에 사용한 뒤 저장하지 않습니다. **키 지우기** 또는 새로고침 후 새 요청은 무료 로컬 생성으로 돌아갑니다. 이미 시작한 작업은 끝까지 진행되며 만든 이미지와 음원은 보관함에서 다시 사용할 수 있습니다. 프록시를 쓰는 Node.js 24 환경에서는 필요 시 `NODE_USE_ENV_PROXY=1`을 설정합니다.
 - **안무** — 프롬프트와 BPM으로 2D 사진에 적용하는 움직임 프리셋을 제안합니다. 선택한 안무는 공연 등록 시 함께 고정됩니다.

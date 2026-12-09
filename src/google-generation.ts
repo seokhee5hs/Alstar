@@ -17,7 +17,12 @@ const interaction = z.object({
 })
 const media = z.object({ type: z.string(), mime_type: z.string(), data: z.base64() })
 const providerErrors = z.array(z.object({ error: z.object({
-  details: z.array(z.object({ reason: z.string().optional() })).optional(),
+  message: z.string().optional(),
+  details: z.array(z.object({
+    '@type': z.string().optional(),
+    reason: z.string().optional(),
+    violations: z.array(z.object({ quotaValue: z.union([z.string(), z.number()]).optional() })).optional(),
+  })).optional(),
 }) }))
 
 export const googleApiKey = z.string().regex(/^[A-Za-z0-9._-]{16,200}$/)
@@ -47,6 +52,35 @@ async function parseResponse(response: Response, limit: number): Promise<unknown
   } finally {
     reader.releaseLock()
   }
+}
+
+async function readProviderErrors(response: Response) {
+  const payload = await parseResponse(response, 16_384).catch(() => null)
+  const parsed = providerErrors.safeParse(Array.isArray(payload) ? payload : [payload])
+  return parsed.success ? parsed.data.map(item => item.error) : []
+}
+
+async function generationError(response: Response) {
+  if (response.status === 400 || response.status === 429) {
+    const errors = await readProviderErrors(response)
+    const details = errors.flatMap(error => error.details ?? [])
+    if (response.status === 400) {
+      return details.some(detail => detail.reason === 'API_KEY_INVALID')
+        ? new DomainError(400, 'CREATIVE_GOOGLE_KEY_REJECTED')
+        : new DomainError(422, 'CREATIVE_GOOGLE_REQUEST')
+    }
+    const zeroQuota = details.some(detail => detail.violations?.some(violation => violation.quotaValue === '0' || violation.quotaValue === 0))
+      || errors.some(error => /\blimit:\s*0(?=\s*[,.;\n]|\s*$)/i.test(error.message ?? ''))
+    if (zeroQuota) return new DomainError(429, 'CREATIVE_GOOGLE_QUOTA_ZERO')
+    if (details.some(detail => detail['@type'] === 'type.googleapis.com/google.rpc.RetryInfo')) {
+      return new DomainError(429, 'CREATIVE_GOOGLE_RATE_LIMIT')
+    }
+    return new DomainError(429, 'CREATIVE_GOOGLE_QUOTA')
+  }
+  await response.body?.cancel()
+  if ([401, 403].includes(response.status)) return new DomainError(403, 'CREATIVE_GOOGLE_ACCESS')
+  if (response.status === 404) return new DomainError(422, 'CREATIVE_GOOGLE_REQUEST')
+  return new DomainError(502, 'CREATIVE_GOOGLE_UNAVAILABLE')
 }
 
 async function normalize(input: Buffer, format: string, seconds?: number) {
@@ -79,19 +113,7 @@ export function createGoogleGeneration(request = fetch): GoogleGeneration {
         body: JSON.stringify({ model, input: prompt, store: false,
           ...(kind === 'image' ? { response_format: { type: 'image', aspect_ratio: '3:4' } } : {}) }),
       })
-      if (!response.ok) {
-        if (response.status === 400) {
-          const payload = await parseResponse(response, 16_384).catch(() => null)
-          const errors = providerErrors.safeParse(Array.isArray(payload) ? payload : [payload])
-          if (errors.success && errors.data.some(item => item.error.details?.some(detail => detail.reason === 'API_KEY_INVALID'))) {
-            throw new DomainError(400, 'CREATIVE_GOOGLE_KEY_REJECTED')
-          }
-        } else await response.body?.cancel()
-        if ([401, 403].includes(response.status)) throw new DomainError(403, 'CREATIVE_GOOGLE_ACCESS')
-        if (response.status === 429) throw new DomainError(429, 'CREATIVE_GOOGLE_QUOTA')
-        if (response.status === 400 || response.status === 404) throw new DomainError(422, 'CREATIVE_GOOGLE_REQUEST')
-        throw new DomainError(502, 'CREATIVE_GOOGLE_UNAVAILABLE')
-      }
+      if (!response.ok) throw await generationError(response)
       const parsed = interaction.safeParse(await parseResponse(response, responseLimit).catch(() => null))
       if (!parsed.success) throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
       const result = parsed.data

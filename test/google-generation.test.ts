@@ -89,6 +89,21 @@ test('Google quota errors never include provider response content', async () => 
   await assert.rejects(google.song(key, 'test', 10), { code: 'CREATIVE_GOOGLE_QUOTA' })
 })
 
+test('Google generation distinguishes zero model quota from a retryable limit', async () => {
+  const retry = { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '14s' }
+  const cases = [
+    [{ message: 'Quota exceeded, limit: 0, model: example-image', details: [retry] }, 'CREATIVE_GOOGLE_QUOTA_ZERO'],
+    [{ details: [{ violations: [{ quotaValue: '0' }] }] }, 'CREATIVE_GOOGLE_QUOTA_ZERO'],
+    [{ message: 'Quota exceeded, limit: 10', details: [retry] }, 'CREATIVE_GOOGLE_RATE_LIMIT'],
+    [{ message: 'Quota exceeded' }, 'CREATIVE_GOOGLE_QUOTA'],
+  ] as const
+  for (const [error, code] of cases) {
+    const google = createGoogleGeneration(async () => Response.json([{ error }], { status: 429 }))
+    await assert.rejects(google.avatars(key, 'test'), { code })
+    await assert.rejects(google.song(key, 'test', 10), { code })
+  }
+})
+
 test('Google invalid-key errors are distinguished from other invalid requests', async () => {
   const invalid = createGoogleGeneration(async () => Response.json([
     { error: { details: [{ reason: 'API_KEY_INVALID' }] } },
