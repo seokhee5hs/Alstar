@@ -28,6 +28,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   const musicGenerate = el('music-generate')
   const keyInput = el('google-api-key')
   const keyStatus = el('google-key-status')
+  const keyBadge = el('google-key-badge')
   const avatarEngine = el('avatar-engine')
   const musicEngine = el('music-engine')
   const localAvatarCopy = avatarEngine.textContent
@@ -41,10 +42,16 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   let currentTab
   let googleKey = ''
 
+  function showKeyStatus() {
+    keyStatus.textContent = googleKey ? 'Google 키 적용됨 · 이 페이지에서만 사용합니다.' : '현재 무료 로컬 생성 엔진 사용 중'
+    if (keyInput.value.trim() !== googleKey) keyStatus.textContent += ' 입력한 키를 사용하려면 적용 버튼을 눌러 주세요.'
+  }
+
   function selectGoogleKey(value) {
     googleKey = value
-    keyInput.value = ''
-    keyStatus.textContent = value ? 'Google 생성 선택됨 · 모델 권한은 생성 요청에서 확인됩니다.' : '현재 무료 로컬 생성 엔진 사용 중'
+    keyInput.value = value
+    showKeyStatus()
+    keyBadge.hidden = !value
     el('clear-google-key').hidden = !value
     avatarEngine.textContent = value ? 'Google Gemini 이미지 모델이 2D 아바타 시안 3개를 각각 생성합니다.' : localAvatarCopy
     musicEngine.textContent = value ? 'Google Lyria가 MP3를 생성합니다. 장르와 BPM은 목표이며, 선택한 길이로 다듬어 저장합니다.' : localMusicCopy
@@ -52,6 +59,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     for (const form of [avatarGenerate, musicGenerate]) form.dispatchEvent(new Event('input'))
   }
 
+  keyInput.addEventListener('input', showKeyStatus)
   el('google-key-form').addEventListener('submit', event => {
     event.preventDefault()
     if (!window.isSecureContext) {
