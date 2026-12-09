@@ -24,6 +24,7 @@ test('Google generation uses the temporary key only upstream and saves reusable 
     const body = JSON.parse(String(init?.body))
     assert.equal(body.store, false)
     assert.ok(!String(init?.body).includes(key))
+    if (body.input.includes('moonlit stage')) assert.equal(body.response_format.aspect_ratio, '16:9')
     calls.push(body.model)
     const output = body.model === 'gemini-3.1-flash-image'
       ? { type: 'image', mime_type: 'image/webp', data: photo.toString('base64') }
@@ -76,6 +77,18 @@ test('Google generation uses the temporary key only upstream and saves reusable 
   assert.equal(batch.candidates.length, 3)
   assert.equal((await call(batch.candidates[0].imageUrl)).headers.get('content-type'), 'image/png')
   assert.equal((await call(base + '/avatars/generate', avatar, key)).status, 200)
+  const stagePath = '/api/v1/studio/stages/generated'
+  const stageRequest = { id: randomUUID(), prompt: 'moonlit stage' }
+  assert.equal((await call(stagePath, stageRequest)).status, 400)
+  assert.equal((await call(stagePath, stageRequest, key)).status, 202)
+  const { stage } = await finished(`${stagePath}/${stageRequest.id}`)
+  assert.equal(stage.source, 'generated')
+  assert.equal((await fetch(root + stage.image)).status, 404)
+  const background = await call(stage.image)
+  assert.equal(background.headers.get('content-type'), 'image/jpeg')
+  assert.equal(Buffer.from(await background.arrayBuffer()).readUInt16BE(0), 0xffd8)
+  assert.equal((await call(stagePath, stageRequest, key)).status, 200)
+  assert.deepEqual((await (await call('/api/v1/studio/stages')).json()).generated, [stage])
   const request = { id: randomUUID(), title: 'Sample', prompt: 'synth music', genre: 'Synth pop', bpm: 115, seconds: 10 }
   assert.equal((await call(base + '/music', request, key)).status, 202)
   const { song } = await finished(`${base}/music/${request.id}/job`)
@@ -83,7 +96,7 @@ test('Google generation uses the temporary key only upstream and saves reusable 
   const audio = await call(`${base}/music/${request.id}/audio`)
   assert.equal(audio.headers.get('content-type'), 'audio/mpeg')
   assert.ok((await audio.arrayBuffer()).byteLength > 1000)
-  assert.deepEqual(calls, [...Array<string>(3).fill('gemini-3.1-flash-image'), 'lyria-3-clip-preview'])
+  assert.deepEqual(calls, [...Array<string>(4).fill('gemini-3.1-flash-image'), 'lyria-3-clip-preview'])
   const rows = JSON.stringify(database.prepare('SELECT result_json FROM studio_creative_jobs').all())
   assert.ok(!rows.includes(key))
 })

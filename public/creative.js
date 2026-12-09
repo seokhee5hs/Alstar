@@ -46,6 +46,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   let currentTab
   let googleKey = ''
   let avatarRunning = false
+  let stages
 
   function showKeyStatus() {
     keyStatus.textContent = googleKey ? 'Google 키 적용됨 · 이 페이지에서만 사용합니다.' : 'Google 키를 적용해 주세요.'
@@ -60,6 +61,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     el('clear-google-key').hidden = !value
     avatarKeyHint.textContent = value ? 'Google Gemini가 프롬프트를 바탕으로 2D 아바타 시안 3장을 생성합니다.' : avatarKeyHintDefault
     avatarSubmit.disabled = !value || avatarRunning
+    stages?.syncKey()
     musicEngine.textContent = value ? 'Google Lyria가 MP3를 생성합니다. 장르와 BPM은 목표이며, 선택한 길이로 다듬어 저장합니다.' : localMusicCopy
     musicGenerate.querySelector('button[type=submit]').textContent = value ? 'Google Lyria로 음원 생성' : '무료 음원 생성'
     for (const form of [avatarGenerate, musicGenerate]) form.dispatchEvent(new Event('input'))
@@ -225,12 +227,12 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     })
   }
 
-  async function waitForGeneration(result, path, onProgress) {
-    const deadline = Date.now() + 435_000
+  async function waitForGeneration(result, path, onProgress, timeout = 435_000) {
+    const deadline = Date.now() + timeout
     while (result.state === 'generating' && Date.now() < deadline) {
       onProgress?.(result)
       await new Promise(resolve => setTimeout(resolve, 2500))
-      result = await request(base + path(result.id), { signal: AbortSignal.timeout(15_000) })
+      result = await request(path(result.id), { signal: AbortSignal.timeout(15_000) })
     }
     if (result.state !== 'complete') throw new Error('생성 작업을 마치지 못했습니다. 다시 시도해 주세요.')
     return result
@@ -241,7 +243,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     avatarSubmit.textContent = '시안 생성 중…'
     avatarStatus.textContent = '아바타 생성 요청을 보내고 있습니다…'
     try {
-      const result = await waitForGeneration(await getResult(), id => `/avatars/jobs/${id}`, ({ completed }) => {
+      const result = await waitForGeneration(await getResult(), id => `${base}/avatars/jobs/${id}`, ({ completed }) => {
         const message = Number.isInteger(completed)
           ? `Gemini가 생성 중입니다. 시안 ${completed}/3장 완료.`
           : 'AI가 아바타 시안 3장을 생성하고 있습니다. 몇 분 걸릴 수 있습니다.'
@@ -325,14 +327,14 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     const key = googleKey
     musicStatus.textContent = key ? 'Google Lyria가 음원을 생성하고 있습니다…' : 'Magenta가 멜로디를 생성하고 있습니다…'
     const result = await post('/music', { id, title, prompt, genre, bpm: Number(bpm), seconds: Number(seconds) }, key)
-    if (key) await applyGeneratedSong((await waitForGeneration(result, jobId => `/music/${jobId}/job`)).song)
+    if (key) await applyGeneratedSong((await waitForGeneration(result, jobId => `${base}/music/${jobId}/job`)).song)
     else await applyGeneratedSong(result)
   }, musicStatus)
   if (library.activeMusicJob) {
     const submit = musicGenerate.querySelector('button[type=submit]')
     submit.disabled = true
     musicStatus.textContent = 'Google Lyria가 음원을 생성하고 있습니다…'
-    void waitForGeneration({ state: 'generating', id: library.activeMusicJob }, id => `/music/${id}/job`)
+    void waitForGeneration({ state: 'generating', id: library.activeMusicJob }, id => `${base}/music/${id}/job`)
       .then(result => applyGeneratedSong(result.song))
       .catch(error => { musicStatus.textContent = error.message })
       .finally(() => { submit.disabled = false })
@@ -378,8 +380,9 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
 
   drawBatch()
   drawLibrary()
-  const stages = await mountStages({ request, selectAsset, updateTokens, status }).catch(error => {
+  stages = await mountStages({ request, selectAsset, updateTokens, status, getGoogleKey: () => googleKey, waitForGeneration }).catch(error => {
     status.textContent = error.message
   })
+  stages?.syncKey()
   return { refreshStages: stages?.refresh, clearStage: stages?.clear }
 }

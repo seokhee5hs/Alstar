@@ -131,6 +131,15 @@ export function openDatabase(path = process.env.DATABASE_PATH ?? 'data/alter-sta
     ) STRICT;
     CREATE INDEX IF NOT EXISTS studio_stage_licenses_buyer
       ON studio_stage_licenses (buyer_id, listing_id, expires_at);
+    CREATE TABLE IF NOT EXISTS studio_generated_stages (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL REFERENCES accounts(id),
+      title TEXT NOT NULL,
+      image BLOB NOT NULL,
+      created_at INTEGER NOT NULL,
+      used_in_performance INTEGER NOT NULL DEFAULT 0 CHECK (used_in_performance IN (0, 1))
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS studio_generated_stages_owner ON studio_generated_stages(owner_id, created_at);
     CREATE TABLE IF NOT EXISTS studio_performances (
       id TEXT PRIMARY KEY,
       owner_id TEXT NOT NULL,

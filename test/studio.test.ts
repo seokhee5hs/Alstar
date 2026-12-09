@@ -48,6 +48,10 @@ test('creator media uploads pair two owners for real AI judging and audience vot
       if (purpose === 'verify-email') verification.set(address, token)
     },
   }, undefined, {
+    async stage(key) {
+      assert.equal(key, googleKey)
+      return execFileSync('ffmpeg', ['-v', 'error', '-i', 'public/stage.webp', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1'])
+    },
     async avatars(key) {
       assert.equal(key, googleKey)
       return [fixturePortrait, fixturePortrait, fixturePortrait]
@@ -118,9 +122,18 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const aId = randomUUID()
   const bId = randomUUID()
   assert.equal((await call(uploads, 'POST', a, toForm(randomUUID(), 'Invalid', 220, new Blob(['not an image'])))).status, 422)
+  const generatedStage = { id: randomUUID(), prompt: 'Moonlit rooftop stage' }
+  const stageGeneration = `${studio}/stages/generated`
+  assert.equal((await call(stageGeneration, 'POST', a, JSON.stringify(generatedStage), googleKey)).status, 202)
+  const { stage: hostStage } = await (await call(`${stageGeneration}/${generatedStage.id}`, 'GET', a)).json()
+  assert.equal((await call(hostStage.image, 'GET', b)).status, 404)
   const hostPerformance = toForm(aId, 'Artist One', 220)
-  hostPerformance.set('creative', JSON.stringify({ stage: { source: 'preset', id: 'rooftop', lighting: 'violet' } }))
+  hostPerformance.set('creative', JSON.stringify({ stage: { source: 'generated', id: generatedStage.id } }))
+  const foreignStage = toForm(randomUUID(), 'Other artist', 220)
+  foreignStage.set('creative', hostPerformance.get('creative')!)
+  assert.equal((await call(uploads, 'POST', b, foreignStage)).status, 404)
   assert.equal((await call(uploads, 'POST', a, hostPerformance)).status, 201)
+  assert.equal((await call(hostStage.image)).status, 200)
   const creative = studio + '/creative'
   const jobId = randomUUID()
   const generate = JSON.stringify({ id: jobId, prompt: '웨이브 헤어, 코발트 재킷' })
@@ -243,7 +256,7 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   assert.deepEqual(await (await call(studio + '/open-stages', 'GET', a)).json(), [])
   const openStages = await (await call(studio + '/open-stages', 'GET', b)).json()
   assert.equal(openStages[0].id, aId)
-  assert.equal(openStages[0].stage.lighting, 'violet')
+  assert.deepEqual(openStages[0].stage, hostStage)
   const anotherHost = await (await call(`${uploads}/${bId}/open`, 'POST', b)).json()
   assert.equal(anotherHost.status, 'WAITING')
   await call(`${uploads}/${bId}/withdraw`, 'POST', b)
@@ -273,7 +286,7 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const practice = await (await call(privateRoom, 'GET', a)).json()
   assert.equal(practice.practice, true)
   assert.equal(practice.match.rules.audienceWeightBps, 0)
-  assert.equal(practice.stage.id, 'rooftop')
+  assert.deepEqual(practice.stage, hostStage)
   assert.deepEqual(practice.performances.map((performance: { artist: string }) => performance.artist), ['Artist One', 'Nova'])
   const practiceMedia = `${uploads}/${practice.performances[0].id}/audio`
   assert.equal((await call(practiceMedia)).status, 404)
@@ -320,7 +333,7 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   }
   const afterSamples = await (await call(uploads, 'GET', a)).json()
   assert.equal(afterSamples[0].status, 'WAITING')
-  assert.equal(afterSamples[0].stage.lighting, 'violet')
+  assert.deepEqual(afterSamples[0].stage, hostStage)
   assert.equal(afterSamples[0].practiceId, trial.matchId)
   assert.equal((await (await call(studio + '/contests')).json()).length, 1)
   const sampleOpensAt = Math.max(...sampleRooms.map(({ opensAt }) => Date.parse(opensAt)))
@@ -374,7 +387,7 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   assert.equal(current.performances[1].motion.style, 'pulse')
   assert.equal(current.hostArtist, 'Artist One')
   assert.deepEqual(current.stage, openStages[0].stage)
-  assert.deepEqual(current.match.entries.map((entry: { sceneVersion: string }) => entry.sceneVersion), ['stage-v1-rooftop-violet', 'stage-v1-rooftop-violet'])
+  assert.deepEqual(current.match.entries.map((entry: { sceneVersion: string }) => entry.sceneVersion), Array(2).fill(`stage-v1-${hostStage.id}-natural`))
   assert.equal(current.performances[1].stage, undefined)
   const guestLibrary = await (await call(uploads, 'GET', b)).json()
   assert.equal(guestLibrary[0].stage.id, listingId)
@@ -417,5 +430,5 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const archive = await (await call(room, 'GET', b)).json()
   assert.equal(archive.viewerIsParticipant, true)
   assert.equal(archive.match.result.totalVotes, 1)
-  assert.equal(archive.stage.title, '네온 루프탑')
+  assert.deepEqual(archive.stage, hostStage)
 })

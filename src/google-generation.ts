@@ -29,6 +29,7 @@ export const googleApiKey = z.string().regex(/^[A-Za-z0-9._-]{16,200}$/)
 
 export type GoogleGeneration = {
   avatars: (key: string, prompt: string, onProgress?: (completed: number) => void) => Promise<Buffer[]>
+  stage: (key: string, prompt: string) => Promise<Buffer>
   song: (key: string, prompt: string, seconds: number) => Promise<Buffer>
 }
 
@@ -83,15 +84,12 @@ async function generationError(response: Response) {
   return new DomainError(502, 'CREATIVE_GOOGLE_UNAVAILABLE')
 }
 
-async function normalize(input: Buffer, format: string, seconds?: number) {
+async function normalize(input: Buffer, format: string, filename: string, encoding: string[]) {
   const directory = await mkdtemp(join(tmpdir(), 'alter-stage-google-'))
   try {
     const source = join(directory, 'source')
-    const output = join(directory, seconds === undefined ? 'avatar.png' : 'track.mp3')
+    const output = join(directory, filename)
     await writeFile(source, input)
-    const encoding = seconds === undefined
-      ? ['-frames:v', '1', '-vf', 'scale=768:768:force_original_aspect_ratio=decrease', '-c:v', 'png']
-      : ['-vn', '-t', String(seconds), '-af', `afade=t=out:st=${seconds - .4}:d=0.4`, '-c:a', 'libmp3lame', '-b:a', '192k']
     await run('ffmpeg', ['-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-f', format, '-i', source, ...encoding, output],
       { timeout: 15_000, maxBuffer: 4_096 })
     const bytes = await readFile(output)
@@ -105,13 +103,13 @@ async function normalize(input: Buffer, format: string, seconds?: number) {
 }
 
 export function createGoogleGeneration(request = fetch): GoogleGeneration {
-  async function generate(key: string, model: string, prompt: string, kind: 'image' | 'audio') {
+  async function generate(key: string, model: string, prompt: string, kind: 'image' | 'audio', aspectRatio?: '3:4' | '16:9') {
     try {
       const response = await request(endpoint, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(100_000),
         headers: { 'content-type': 'application/json', 'x-goog-api-key': key, 'Api-Revision': '2026-05-20' },
         body: JSON.stringify({ model, input: prompt, store: false,
-          ...(kind === 'image' ? { response_format: { type: 'image', aspect_ratio: '3:4' } } : {}) }),
+          ...(aspectRatio ? { response_format: { type: 'image', aspect_ratio: aspectRatio } } : {}) }),
       })
       if (!response.ok) throw await generationError(response)
       const parsed = interaction.safeParse(await parseResponse(response, responseLimit).catch(() => null))
@@ -128,22 +126,33 @@ export function createGoogleGeneration(request = fetch): GoogleGeneration {
       throw new DomainError(502, 'CREATIVE_GOOGLE_UNAVAILABLE')
     }
   }
+
+  async function image(key: string, prompt: string, aspectRatio: '3:4' | '16:9', filename: string, encoding: string[]) {
+    const result = await generate(key, imageModel, prompt, 'image', aspectRatio)
+    const format = { 'image/png': 'png_pipe', 'image/jpeg': 'jpeg_pipe', 'image/webp': 'webp_pipe' }[result.mime_type]
+    if (!format) throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
+    return normalize(Buffer.from(result.data, 'base64'), format, filename, encoding)
+  }
+
   return {
     async avatars(key, prompt, onProgress) {
       const images = []
       for (const variation of ['natural side lighting', 'warm studio lighting', 'cool studio lighting']) {
-        const result = await generate(key, imageModel, `Create one photorealistic, chest-up portrait of a fictional adult music artist. Single centered face, plain backdrop, ${variation}, no lettering. Art direction: ${prompt}`, 'image')
-        const format = { 'image/png': 'png_pipe', 'image/jpeg': 'jpeg_pipe', 'image/webp': 'webp_pipe' }[result.mime_type]
-        if (!format) throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
-        images.push(await normalize(Buffer.from(result.data, 'base64'), format))
+        images.push(await image(key, `Create one photorealistic, chest-up portrait of a fictional adult music artist. Single centered face, plain backdrop, ${variation}, no lettering. Art direction: ${prompt}`,
+          '3:4', 'avatar.png', ['-frames:v', '1', '-vf', 'scale=768:768:force_original_aspect_ratio=decrease', '-c:v', 'png']))
         onProgress?.(images.length)
       }
       return images
     },
+    stage(key, prompt) {
+      return image(key, `Create a wide 16:9 background plate for a music competition stage, viewed straight on from the audience at eye level. Leave a clear central floor area for a performer to be composited later. Show an empty stage with no people, no lettering, and no logos. Art direction: ${prompt}`,
+        '16:9', 'stage.jpg', ['-frames:v', '1', '-vf', 'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,setsar=1', '-c:v', 'mjpeg', '-q:v', '3'])
+    },
     async song(key, prompt, seconds) {
       const result = await generate(key, audioModel, prompt, 'audio')
       if (!['audio/mpeg', 'audio/mp3'].includes(result.mime_type)) throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
-      return normalize(Buffer.from(result.data, 'base64'), 'mp3', seconds)
+      return normalize(Buffer.from(result.data, 'base64'), 'mp3', 'track.mp3',
+        ['-vn', '-t', String(seconds), '-af', `afade=t=out:st=${seconds - .4}:d=0.4`, '-c:a', 'libmp3lame', '-b:a', '192k'])
     },
   }
 }

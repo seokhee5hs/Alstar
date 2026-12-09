@@ -14,7 +14,7 @@ import { avatarPrompt, createCreative, motionPrompt, musicPrompt, saveAvatar, up
 import type { Generation } from './generation.ts'
 import { googleApiKey } from './google-generation.ts'
 import type { GoogleGeneration } from './google-generation.ts'
-import { createStages, licenseRequest, sampleStageId, stageRequest } from './stages.ts'
+import { createStages, generatedStageRequest, licenseRequest, sampleStageId, stageRequest } from './stages.ts'
 import { createStudio } from './studio.ts'
 import { demoViewerId, finishDemo, openDemoVoting, startDemo } from './demo.ts'
 
@@ -70,7 +70,7 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
   const secureCookie = process.env.AUTH_SECURE_COOKIE === '1'
   const verificationRequired = process.env.AUTH_REQUIRE_VERIFIED_EMAIL !== '0'
   const creative = studioEnabled ? createCreative(db, clock, generation, google) : undefined
-  const stages = studioEnabled ? createStages(db, clock) : undefined
+  const stages = studioEnabled ? createStages(db, clock, google) : undefined
   const studio = creative && stages ? createStudio(db, matches, clock, creative, stages) : undefined
 
   return createServer(async (request, response) => {
@@ -168,16 +168,26 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
         return respond(response, 200, { enabled: studioEnabled, showcaseId: studio?.showcaseId() ?? null, practiceEnabled: demoEnabled && Boolean(studio?.showcaseId()) })
       }
       if (stages && path.startsWith('/api/v1/studio/stages')) {
+        const stageJob = /^\/api\/v1\/studio\/stages\/generated\/([a-f0-9-]{36})(\/image)?$/i.exec(path)
+        if (method === 'GET' && stageJob?.[1] && stageJob[2]) {
+          const owner = accounts.identify(request)?.actor.userId
+          return respondAsset(response, stages.generatedImage(stageJob[1], owner), 'image/jpeg')
+        }
         const asset = /^\/api\/v1\/studio\/stages\/([a-fA-F0-9-]{36})\/image$/.exec(path)?.[1]
         if (method === 'GET' && asset) {
           return respondAsset(response, stages.image(asset), 'image/jpeg', undefined, 'public, max-age=3600')
         }
         const actor = accounts.requireAccount(request)
+        if (method === 'GET' && stageJob?.[1]) return respond(response, 200, stages.generationJob(actor.userId, stageJob[1]))
         if (method === 'GET' && path === '/api/v1/studio/stages') {
           return respond(response, 200, stages.list(actor.userId))
         }
         if (method === 'POST') {
           requireSameOriginAction()
+          if (path === '/api/v1/studio/stages/generated') {
+            const result = stages.generate(actor.userId, await readJson(request, generatedStageRequest), temporaryGoogleKey())
+            return respond(response, result.state === 'complete' ? 200 : 202, result)
+          }
           if (path === '/api/v1/studio/stages/compose') {
             return respond(response, 200, stages.compose(await readJson(request, stageRequest)))
           }

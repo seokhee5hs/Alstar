@@ -128,15 +128,20 @@
           <label for="stage-prompt">무대 프롬프트</label>
           <textarea id="stage-prompt" name="prompt" minlength="3" maxlength="400" placeholder="예: 달빛이 비치는 대나무 정원, 보라색 조명" required></textarea>
           <div class="actions">
-            <button class="button primary" type="submit">프롬프트로 무대 꾸미기</button>
+            <button class="button primary" type="submit" disabled>Google Gemini로 무대 생성</button>
             <button class="button outline" id="stage-random" type="button">랜덤 무대 적용</button>
           </div>
-          <p class="muted">예시 배경과 조명을 조합하는 모의 생성입니다.</p>
+          <p class="muted" id="stage-key-hint">위의 Google 생성 설정에서 API 키를 적용하면 16:9 무대 배경을 만들 수 있습니다.</p>
         </form>
+        <p class="status-line" id="stage-generation-status" role="status" aria-atomic="true"></p>
         <div class="stage-selection-head">
           <h3>기본 무대</h3><span class="muted" id="stage-active" role="status"></span><button class="text-button" id="stage-reset" type="button" hidden>기본으로 되돌리기</button>
         </div>
         <div id="stage-presets" class="stage-tile-grid"></div>
+        <section id="generated-stages" aria-labelledby="generated-stages-title" hidden>
+          <div class="stage-selection-head"><h3 id="generated-stages-title">내가 생성한 무대</h3></div>
+          <div id="stage-generated-list" class="stage-tile-grid"></div>
+        </section>
         <div class="stage-selection-head">
           <h3>무대 에셋 스토어</h3>
           <span class="muted">시연용 토큰 · 공연 등록 시 1회 차감</span>

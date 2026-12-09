@@ -10,6 +10,8 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import { writeTransaction } from './db.ts'
 import { DomainError } from './domain.ts'
+import { createGoogleGeneration } from './google-generation.ts'
+import type { GoogleGeneration } from './google-generation.ts'
 import { creditStudioTokens, spendStudioTokens, tokenBalance } from './studio-tokens.ts'
 
 const run = promisify(execFile)
@@ -25,12 +27,14 @@ const listingId = z.union([z.uuid(), z.literal(premiumId)])
 export const stageSelection = z.discriminatedUnion('source', [
   z.strictObject({ source: z.enum(['preset', 'prompt', 'random']), id: z.enum(presetIds), lighting: z.enum(lights) }),
   z.strictObject({ source: z.literal('listing'), id: listingId }),
+  z.strictObject({ source: z.literal('generated'), id: z.uuid() }),
 ])
 export const stageRequest = z.discriminatedUnion('mode', [
   z.strictObject({ mode: z.literal('prompt'), prompt: z.string().trim().min(3).max(400) }),
   z.strictObject({ mode: z.literal('random'), prior: z.enum(presetIds).optional() }),
 ])
 export const licenseRequest = z.strictObject({ id: z.uuid(), listingId })
+export const generatedStageRequest = z.strictObject({ id: z.uuid(), prompt: z.string().trim().min(3).max(400) })
 const listingInput = z.strictObject({
   id: z.uuid(), title: z.string().trim().min(1).max(60), rights: z.literal('confirmed'),
   days: z.coerce.number().int().min(1).max(30), uses: z.coerce.number().int().min(1).max(10),
@@ -39,6 +43,8 @@ const listingInput = z.strictObject({
 type StageSelection = z.infer<typeof stageSelection>
 type Listing = { id: string; seller_id: string | null; title: string; tokens: number; days: number; uses: number }
 type License = { id: string; buyer_id: string; listing_id: string; remaining: number; expires_at: number }
+type GeneratedStage = { id: string; title: string; owner_id: string }
+type GenerationJob = { owner: string; error?: string }
 
 const catalog = {
   rooftop: { title: '네온 루프탑', description: '비 내린 도시 · 마젠타 조명' },
@@ -47,6 +53,10 @@ const catalog = {
 } as const
 const imageUrl = (id: string) => id === premiumId
   ? '/assets/stages/aurora-vault.webp' : `/api/v1/studio/stages/${id}/image`
+const generatedStageView = (stage: GeneratedStage) => ({
+  source: 'generated' as const, id: stage.id, title: stage.title, lighting: 'natural' as const,
+  image: `/api/v1/studio/stages/generated/${stage.id}/image`,
+})
 
 function withStage(selection: Extract<StageSelection, { id: typeof presetIds[number] }>) {
   const stage = catalog[selection.id]
@@ -104,10 +114,23 @@ async function normalize(image: File) {
   }
 }
 
-export function createStages(db: DatabaseSync, clock: () => number) {
+export function createStages(db: DatabaseSync, clock: () => number, google: Pick<GoogleGeneration, 'stage'> = createGoogleGeneration()) {
   db.prepare(`INSERT OR IGNORE INTO studio_stage_listings VALUES (?, NULL, ?, NULL, 1, 7, 3, 0)`)
     .run(premiumId, '오로라 볼트')
   let uploadsInFlight = 0
+  const generationJobs = new Map<string, GenerationJob>()
+
+  function findGenerated(id: string) {
+    return db.prepare('SELECT id, title, owner_id FROM studio_generated_stages WHERE id = ?').get(id) as GeneratedStage | undefined
+  }
+
+  function generationJob(owner: string, id: string) {
+    const saved = findGenerated(id)
+    if (saved?.owner_id === owner) return { state: 'complete' as const, stage: generatedStageView(saved) }
+    const job = generationJobs.get(id)
+    if (job?.owner !== owner) throw new DomainError(404, 'STAGE_NOT_FOUND')
+    return job.error ? { state: 'failed' as const, id, code: job.error } : { state: 'generating' as const, id }
+  }
 
   function findListing(id: string) {
     return db.prepare('SELECT id, seller_id, title, tokens, days, uses FROM studio_stage_listings WHERE id = ?')
@@ -152,8 +175,39 @@ export function createStages(db: DatabaseSync, clock: () => number) {
         WHERE s.seller_id = ? OR l.id IS NOT NULL
       `).all(owner, clock(), owner) as Listing[]
       const unique = [...new Map([...rows, ...owned].map(row => [row.id, row])).values()]
+      const generated = db.prepare('SELECT id, title, owner_id FROM studio_generated_stages WHERE owner_id = ? ORDER BY created_at DESC, rowid DESC').all(owner) as GeneratedStage[]
       return { presets: presetIds.map(id => withStage({ source: 'preset', id, lighting: 'natural' })),
+        generated: generated.map(generatedStageView),
+        activeGeneration: [...generationJobs].find(([, job]) => job.owner === owner && !job.error)?.[0] ?? null,
         listings: unique.map(row => storeEntry(row, owner)), tokens: tokenBalance(db, owner) }
+    },
+
+    generationJob,
+
+    generate(owner: string, input: z.infer<typeof generatedStageRequest>, key?: string) {
+      if (!key) throw new DomainError(400, 'CREATIVE_GOOGLE_KEY_REQUIRED')
+      const saved = findGenerated(input.id)
+      const pending = generationJobs.get(input.id)
+      if ((saved && saved.owner_id !== owner) || (pending && pending.owner !== owner)) {
+        throw new DomainError(409, 'CREATIVE_DUPLICATE_REQUEST')
+      }
+      if (saved || (pending && !pending.error)) return generationJob(owner, input.id)
+      const running = [...generationJobs.values()].filter(job => !job.error)
+      if (running.length >= 2 || running.some(job => job.owner === owner)) throw new DomainError(429, 'CREATIVE_GENERATOR_BUSY')
+      const count = db.prepare('SELECT COUNT(*) AS count FROM studio_generated_stages WHERE owner_id = ?').get(owner)?.count as number
+      if (count >= 30) throw new DomainError(409, 'STAGE_GENERATION_LIMIT')
+      const job: GenerationJob = { owner }
+      generationJobs.set(input.id, job)
+      const title = Array.from(input.prompt.replace(/\s+/g, ' ')).slice(0, 40).join('')
+      void google.stage(key, input.prompt).then(image => {
+        db.prepare('INSERT INTO studio_generated_stages (id, owner_id, title, image, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(input.id, owner, title, image, clock())
+        generationJobs.delete(input.id)
+      }).catch(error => {
+        job.error = error instanceof DomainError ? error.code : 'CREATIVE_GENERATION_FAILED'
+        setTimeout(() => { if (generationJobs.get(input.id) === job) generationJobs.delete(input.id) }, 60_000).unref()
+      })
+      return generationJob(owner, input.id)
     },
 
     compose(input: z.infer<typeof stageRequest>) {
@@ -190,6 +244,12 @@ export function createStages(db: DatabaseSync, clock: () => number) {
     },
 
     resolve(owner: string, selection: StageSelection, consume = false) {
+      if (selection.source === 'generated') {
+        const stage = findGenerated(selection.id)
+        if (stage?.owner_id !== owner) throw new DomainError(404, 'STAGE_NOT_FOUND')
+        if (consume) db.prepare('UPDATE studio_generated_stages SET used_in_performance = 1 WHERE id = ?').run(stage.id)
+        return generatedStageView(stage)
+      }
       if (selection.source !== 'listing') return withStage(selection)
       const row = listing(selection.id)
       if (row.seller_id !== owner) {
@@ -238,6 +298,13 @@ export function createStages(db: DatabaseSync, clock: () => number) {
     image(id: string) {
       const row = db.prepare('SELECT image FROM studio_stage_listings WHERE id = ?').get(id)
       if (!row?.image) throw new DomainError(404, 'STAGE_NOT_FOUND')
+      return Buffer.from(row.image as Uint8Array)
+    },
+
+    generatedImage(id: string, owner?: string) {
+      const row = db.prepare(`SELECT image FROM studio_generated_stages
+        WHERE id = ? AND (used_in_performance = 1 OR owner_id = ?)`).get(id, owner ?? null)
+      if (!row) throw new DomainError(404, 'STAGE_NOT_FOUND')
       return Buffer.from(row.image as Uint8Array)
     },
   }
