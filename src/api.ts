@@ -11,6 +11,7 @@ import { respondAsset, serveWebsite } from './website.ts'
 import { createAccountMail } from './account-mail.ts'
 import type { AccountMail } from './account-mail.ts'
 import { avatarPrompt, createCreative, motionPrompt, musicPrompt, saveAvatar, updateAvatarStyle } from './creative.ts'
+import type { Generation } from './generation.ts'
 import { createStages, licenseRequest, sampleStageId, stageRequest } from './stages.ts'
 import { createStudio } from './studio.ts'
 import { demoViewerId, finishDemo, openDemoVoting, startDemo } from './demo.ts'
@@ -61,12 +62,12 @@ function respond(response: ServerResponse, status: number, body: unknown) {
   response.end(JSON.stringify(body))
 }
 
-export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: string, demoEnabled = false, studioEnabled = false, mail: AccountMail | undefined = createAccountMail()) {
+export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: string, demoEnabled = false, studioEnabled = false, mail: AccountMail | undefined = createAccountMail(), generation?: Generation) {
   const matches = createMatchService(db, clock)
   const accounts = createAccounts(db, clock, mail)
   const secureCookie = process.env.AUTH_SECURE_COOKIE === '1'
   const verificationRequired = process.env.AUTH_REQUIRE_VERIFIED_EMAIL !== '0'
-  const creative = studioEnabled ? createCreative(db, clock) : undefined
+  const creative = studioEnabled ? createCreative(db, clock, generation) : undefined
   const stages = studioEnabled ? createStages(db, clock) : undefined
   const studio = creative && stages ? createStudio(db, matches, clock, creative, stages) : undefined
 
@@ -185,7 +186,13 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
           return respond(response, 200, creative.library(actor.userId))
         }
         if (method === 'POST' && path === '/api/v1/studio/creative/avatars/generate') {
-          return respond(response, 201, creative.generateAvatars(actor.userId, await readJson(request, avatarPrompt)))
+          const result = creative.generateAvatars(actor.userId, await readJson(request, avatarPrompt))
+          return respond(response, result.state === 'complete' ? 200 : 202, result)
+        }
+        const avatarJob = /^\/api\/v1\/studio\/creative\/avatars\/jobs\/([a-f0-9-]{36})(?:\/([0-2])\/image)?$/i.exec(path)
+        if (method === 'GET' && avatarJob?.[1]) {
+          if (avatarJob[2]) return respondAsset(response, creative.avatarImage(actor.userId, avatarJob[1], Number(avatarJob[2])), 'image/png')
+          return respond(response, 200, creative.avatarJob(actor.userId, avatarJob[1]))
         }
         if (method === 'POST' && path === '/api/v1/studio/creative/avatars/save') {
           return respond(response, 201, creative.addAvatar(actor.userId, await readJson(request, saveAvatar)))
@@ -194,7 +201,7 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
           return respond(response, 200, creative.updateStyle(actor.userId, await readJson(request, updateAvatarStyle)))
         }
         if (method === 'POST' && path === '/api/v1/studio/creative/music') {
-          return respond(response, 201, creative.generateSong(actor.userId, await readJson(request, musicPrompt)))
+          return respond(response, 201, await creative.generateSong(actor.userId, await readJson(request, musicPrompt)))
         }
         if (method === 'POST' && path === '/api/v1/studio/creative/motion') {
           return respond(response, 201, creative.generateMotion(actor.userId, await readJson(request, motionPrompt)))

@@ -26,12 +26,12 @@
       <div class="section-head"><h2 id="creative-title">AI 창작 도구</h2><span id="creative-balance" class="muted" aria-live="polite"></span></div>
       <div class="creative-tabs" aria-label="창작 도구 선택">
         <button class="button outline" data-creative-tab="avatars" type="button" aria-pressed="true">아바타 생성</button>
-        <button class="button outline" data-creative-tab="music" type="button" aria-pressed="false">음원 생성</button>
+        <button class="button outline" data-creative-tab="music" type="button" aria-pressed="false">수노 · 음원 생성</button>
         <button class="button outline" data-creative-tab="motion" type="button" aria-pressed="false">안무 추천</button>
         <button class="button outline" data-creative-tab="stage" type="button" aria-pressed="false">무대 꾸미기</button>
       </div>
       <section class="creative-panel" id="creative-avatars" aria-label="아바타 생성">
-        <p class="muted">프롬프트로 실사 스타일 2D 아바타 시안 3개를 받습니다. 모의 생성 1회에 기본 토큰 1개가 사용됩니다.</p>
+        <p class="muted">서버의 무료 이미지 모델이 프롬프트로 2D 아바타 시안 3개를 만듭니다. 기본 토큰은 차감되지 않습니다.</p>
         <form id="avatar-generate" class="stack-form">
           <label for="avatar-prompt">아바타 프롬프트</label>
           <textarea id="avatar-prompt" name="prompt" minlength="3" maxlength="400" placeholder="예: 차분한 신스팝 가수, 웨이브 헤어와 코발트 의상" required></textarea>
@@ -51,6 +51,7 @@
             <img id="avatar-style-preview" alt="선택한 아바타 스타일">
             <div class="creative-options">
               <label for="saved-avatar">저장한 아바타</label><select id="saved-avatar" name="id"></select>
+              <div class="creative-options" id="avatar-look-controls">
               <label for="avatar-hair">헤어스타일</label><select id="avatar-hair" name="hair">
                 <option value="straight">스트레이트</option><option value="swept">올림·올백</option><option value="wave">웨이브</option>
               </select>
@@ -58,6 +59,8 @@
                 <option value="noir">누아르 재킷</option><option value="rose">로즈 재킷</option><option value="cobalt">코발트 재킷</option>
               </select>
               <p class="muted">저장한 얼굴은 유지됩니다.</p>
+              </div>
+              <p class="muted" id="avatar-stable-look" hidden>AI 생성 이미지는 저장한 모습 그대로 다음 공연에서 사용할 수 있습니다.</p>
             </div>
           </div>
           <div class="actions">
@@ -66,8 +69,8 @@
           </div>
         </form>
       </section>
-      <section class="creative-panel" id="creative-music" aria-label="음원 생성" hidden>
-        <p class="muted">Suno 연동 시연 · 입력을 바탕으로 짧은 합성 음원을 만듭니다.</p>
+      <section class="creative-panel" id="creative-music" aria-label="수노 음원 생성" hidden>
+        <p class="muted">무료 생성 엔진 Magenta가 장르와 분위기를 반영해 멜로디를 만들고, 반주 WAV로 저장합니다. 기본 토큰은 차감되지 않습니다.</p>
         <form id="music-generate" class="stack-form">
           <label for="music-title">곡 제목</label><input id="music-title" name="title" maxlength="48" required>
           <label for="music-prompt">음원 프롬프트</label>
@@ -77,7 +80,7 @@
             <label>템포(BPM)<input name="bpm" type="number" min="72" max="150" value="116" required></label>
             <label>길이(초)<input name="seconds" type="number" min="8" max="30" value="14" required></label>
           </div>
-          <button class="button primary" type="submit">Suno 모의 음원 생성</button>
+          <button class="button primary" type="submit">무료 음원 생성</button>
         </form>
         <div id="music-library" class="stack-form" hidden>
           <label for="saved-music">생성한 음원</label><select id="saved-music"></select>

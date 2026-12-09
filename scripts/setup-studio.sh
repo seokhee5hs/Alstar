@@ -10,3 +10,4 @@ curl -fLsS --max-time 60 https://raw.githubusercontent.com/marl/crepe/models/mod
 bzip2 -dc "$tmp.bz2" > "$tmp"
 printf '%s  %s\n' '409254d6a537cc432061112b7ec5f6fd283658f108fc2abc24db9c25858b42df' "$tmp" | sha256sum -c -
 mv "$tmp" data/studio-model/model-tiny.h5
+bash scripts/setup-generators.sh

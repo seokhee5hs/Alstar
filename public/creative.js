@@ -24,6 +24,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   const status = el('creative-status')
   const batchForm = el('avatar-pick')
   const avatarForm = el('avatar-style')
+  const avatarGenerate = el('avatar-generate')
   const selections = { avatar: '', music: '', motion: '' }
   let library = await request(base)
   let batch = library.lastBatch
@@ -58,15 +59,14 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   }
 
   function updateBalance() {
-    el('creative-balance').textContent = `기본 토큰 ${library.tokens}개`
-    el('avatar-generate').querySelector('button').disabled = library.tokens < library.avatarCost
+    el('creative-balance').textContent = `에셋용 기본 토큰 ${library.tokens}개`
   }
 
   function avatarCard(candidate, index) {
     const label = document.createElement('label')
     label.className = 'avatar-option'
     const image = new Image()
-    image.src = portrait(candidate.identityRef, candidate.style)
+    image.src = candidate.imageUrl ?? portrait(candidate.identityRef, candidate.style)
     image.alt = `아바타 시안 ${index + 1}`
     const choice = document.createElement('input')
     choice.type = 'radio'
@@ -102,9 +102,9 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   function drawLook() {
     const avatar = selectedAvatar()
     if (!avatar) return
-    const url = portrait(avatar.identityRef, currentLook())
+    const url = avatar.imageUrl ?? portrait(avatar.identityRef, currentLook())
     el('avatar-style-preview').src = url
-    el('avatar-style-preview').alt = `${avatar.name} · ${hairLabels[currentLook().hair]} · ${outfitLabels[currentLook().outfit]} 재킷`
+    el('avatar-style-preview').alt = avatar.imageUrl ? `${avatar.name} AI 생성 아바타` : `${avatar.name} · ${hairLabels[currentLook().hair]} · ${outfitLabels[currentLook().outfit]} 재킷`
   }
 
   function pickSavedAvatar() {
@@ -113,6 +113,9 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     selections.avatar = avatar.id
     avatarForm.elements.hair.value = avatar.hair
     avatarForm.elements.outfit.value = avatar.outfit
+    el('avatar-look-controls').hidden = Boolean(avatar.imageUrl)
+    el('avatar-stable-look').hidden = !avatar.imageUrl
+    avatarForm.querySelector('button[type=submit]').hidden = Boolean(avatar.imageUrl)
     drawLook()
   }
 
@@ -173,14 +176,31 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     })
   }
 
-  formAction(el('avatar-generate'), async ({ prompt }, id) => {
-    const result = await post('/avatars/generate', { id, prompt })
+  async function applyGeneratedAvatars(result) {
+    const deadline = Date.now() + 435_000
+    if (result.state === 'generating') status.textContent = 'AI가 새 아바타 시안 3장을 생성 중입니다. 서버 성능에 따라 몇 분 걸릴 수 있습니다.'
+    while (result.state === 'generating' && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 2500))
+      result = await request(`${base}/avatars/jobs/${result.id}`)
+    }
+    if (result.state !== 'complete') throw new Error('아바타 생성에 실패했습니다. 다시 시도해 주세요.')
     batch = result.batch
     batchSaved = false
-    library.tokens = result.tokens
+    updateTokens(result.tokens)
     drawBatch()
     status.textContent = '시안 3개를 준비했습니다. 사용할 아바타를 선택해 저장하세요.'
+  }
+
+  formAction(avatarGenerate, async ({ prompt }, id) => {
+    await applyGeneratedAvatars(await post('/avatars/generate', { id, prompt }))
   })
+  if (library.activeAvatarJob) {
+    const submit = avatarGenerate.querySelector('button[type=submit]')
+    submit.disabled = true
+    void applyGeneratedAvatars({ state: 'generating', id: library.activeAvatarJob })
+      .catch(error => { status.textContent = error.message })
+      .finally(() => { submit.disabled = false })
+  }
 
   formAction(batchForm, async ({ name, candidate }) => {
     if (!batch) return
@@ -205,7 +225,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     if (!avatar) return
     try {
       const style = currentLook()
-      const url = portrait(avatar.identityRef, style)
+      const url = avatar.imageUrl ?? portrait(avatar.identityRef, style)
       avatarPhoto = url
       const image = await request(url, { media: true })
       selectAsset('avatar', { ...avatar, ...style }, image)
@@ -224,13 +244,14 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   }
 
   formAction(el('music-generate'), async ({ title, prompt, genre, bpm, seconds }, id) => {
+    status.textContent = 'Magenta가 멜로디를 생성하고 있습니다…'
     const song = await post('/music', { id, title, prompt, genre, bpm: Number(bpm), seconds: Number(seconds) })
     selections.music = song.id
     library.songs = [song, ...library.songs.filter(track => track.id !== song.id)]
     drawLibrary()
     try {
       await useSong(song)
-      status.textContent = `「${song.title}」 모의 음원을 만들고 현재 공연에 자동 적용했습니다.`
+      status.textContent = `「${song.title}」 반주를 만들고 현재 공연에 자동 적용했습니다.`
     } catch (error) {
       status.textContent = `음원은 보관함에 저장됐습니다. 적용을 다시 시도해 주세요. ${error.message}`
     }

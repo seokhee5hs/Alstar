@@ -89,6 +89,12 @@ export function openDatabase(path = process.env.DATABASE_PATH ?? 'data/alter-sta
       created_at INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS studio_creative_jobs_owner ON studio_creative_jobs(account_id, created_at);
+    CREATE TABLE IF NOT EXISTS studio_generated_portraits (
+      job_id TEXT NOT NULL REFERENCES studio_creative_jobs(id),
+      candidate INTEGER NOT NULL CHECK (candidate BETWEEN 0 AND 2),
+      png BLOB NOT NULL,
+      PRIMARY KEY (job_id, candidate)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS studio_avatars (
       id TEXT PRIMARY KEY,
       account_id TEXT NOT NULL REFERENCES accounts(id),

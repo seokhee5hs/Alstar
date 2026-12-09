@@ -3,10 +3,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { createApi } from '../src/api.ts'
 import { issueSession, openDatabase } from '../src/db.ts'
 import { createMatchService } from '../src/matches.ts'
 import { createStudio } from '../src/studio.ts'
+import { localGeneration } from '../src/generation.ts'
 
 function tone(hz: number) {
   const rate = 16000
@@ -32,6 +34,7 @@ function tone(hz: number) {
 
 const configured = existsSync(process.env.ALTER_STAGE_CREPE_WEIGHTS ?? 'data/studio-model/model-tiny.h5')
   && existsSync(process.env.ALTER_STAGE_STUDIO_PYTHON ?? 'data/studio-model/env/bin/python')
+  && existsSync(`${process.env.ALTER_STAGE_MAGENTA_DIR ?? 'data/studio-model/magenta'}/weights_manifest.json`)
 
 test('creator media uploads pair two owners for real AI judging and audience voting', {
   skip: configured ? false : 'Run npm run studio:setup to exercise the real upload worker',
@@ -39,11 +42,12 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const db = openDatabase(':memory:')
   let now = Date.UTC(2026, 0, 1)
   const verification = new Map<string, string>()
+  const fixturePortrait = execFileSync('ffmpeg', ['-v', 'error', '-i', 'public/avatars/0-wave-noir.webp', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'])
   const server = createApi(db, () => now, undefined, true, true, {
     async send(address, purpose, token) {
       if (purpose === 'verify-email') verification.set(address, token)
     },
-  })
+  }, { ...localGeneration, avatarsReady: () => true, avatars: async () => [fixturePortrait, fixturePortrait, fixturePortrait] })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(async () => {
@@ -114,10 +118,15 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const jobId = randomUUID()
   const generate = JSON.stringify({ id: jobId, prompt: '웨이브 헤어, 코발트 재킷' })
   const initial = await (await call(creative, 'GET', b)).json()
-  const batch = await (await call(creative + '/avatars/generate', 'POST', b, generate)).json()
+  assert.equal((await call(creative + '/avatars/generate', 'POST', b, generate)).status, 202)
+  const batch = await (await call(`${creative}/avatars/jobs/${jobId}`, 'GET', b)).json()
+  assert.equal(batch.state, 'complete')
+  assert.equal(batch.batch.provider, 'bk-sdm')
   assert.equal(batch.batch.candidates.length, 3)
   assert.equal(new Set(batch.batch.candidates.map((avatar: { identityRef: number }) => avatar.identityRef)).size, 3)
-  assert.equal(batch.tokens, initial.tokens - 1)
+  assert.equal(batch.tokens, initial.tokens)
+  assert.equal((await call(batch.batch.candidates[0].imageUrl, 'GET', a)).status, 404)
+  assert.equal((await call(batch.batch.candidates[0].imageUrl, 'GET', b)).headers.get('content-type'), 'image/png')
   assert.equal((await (await call(creative + '/avatars/generate', 'POST', b, generate)).json()).tokens, batch.tokens)
   const choose = JSON.stringify({ jobId, candidate: 0, name: 'Artist Two' })
   assert.equal((await call(creative + '/avatars/save', 'POST', a, choose)).status, 404)
@@ -130,7 +139,9 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const song = await (await call(creative + '/music', 'POST', b, JSON.stringify({
     id: randomUUID(), prompt: '신스팝 야경', title: 'Synthetic Night', genre: 'Synth pop', bpm: 116, seconds: 8,
   }))).json()
-  assert.equal(song.provider, 'suno-mock')
+  assert.equal(song.provider, 'magenta')
+  assert.ok(new Set(song.melody).size > 3)
+  assert.equal((await (await call(creative, 'GET', b)).json()).tokens, initial.tokens)
   const wavUrl = `${creative}/music/${song.id}/audio`
   assert.equal((await call(wavUrl, 'GET', a)).status, 404)
   const wav = await call(wavUrl, 'GET', b)
@@ -170,18 +181,19 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const registration = await registered.json()
   assert.equal(registration.avatar.identityRef, avatar.identityRef)
   assert.equal(registration.avatar.outfit, 'cobalt')
-  assert.equal(registration.trackProvider, 'suno-mock')
+  assert.equal(registration.trackProvider, 'magenta')
   assert.equal(registration.stage.title, 'Community Garden')
   assert.equal((await call(uploads, 'POST', b, prepared)).status, 201)
   const afterRegister = await (await call(store, 'GET', b)).json()
   assert.equal(afterRegister.listings.find((item: { id: string }) => item.id === listingId).license.remaining, 1)
-  const restyled = await (await call(creative + '/avatars/style', 'POST', b, JSON.stringify({
+  const generatedRestyle = await call(creative + '/avatars/style', 'POST', b, JSON.stringify({
     id: avatar.id, hair: 'straight', outfit: 'rose',
-  }))).json()
-  assert.equal(restyled.identityRef, avatar.identityRef)
-  assert.equal(restyled.hair, 'straight')
+  }))
+  assert.equal(generatedRestyle.status, 409)
+  assert.equal((await generatedRestyle.json()).code, 'CREATIVE_GENERATED_STYLE_FIXED')
   const laterLibrary = await (await call(creative, 'GET', b)).json()
   assert.equal(laterLibrary.avatars[0].id, avatar.id)
+  assert.equal(laterLibrary.avatars[0].imageUrl, avatar.imageUrl)
   const ownerId = (await (await call('/api/v1/account', 'GET', a)).json()).account.id
   const oldId = `studio-${randomUUID()}`
   db.prepare('UPDATE studio_performances SET owner_id = ? WHERE id = ?').run(oldId, aId)
