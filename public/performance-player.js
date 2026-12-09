@@ -111,7 +111,7 @@ export function createPerformancePlayer({ stage, portrait, audio, modelStatus, o
     const positionMs = audio.currentTime * 1000
     if (animation) animation.currentTime = positionMs
     const shot = cameraAt(shots, positionMs, {
-      ...cameraOptions, preserveFullBody: cameraOptions.preserveFullBody || sourceFraming === 'full-body',
+      ...cameraOptions, preserveFullBody: cameraOptions.preserveFullBody || sourceFraming === 'full-body' || motion?.fullBody,
     }, reducedMotion.matches)
     if (stage.dataset.cameraAngle !== shot.angle || shotLabel.textContent !== `자동 카메라 · ${shot.label}`) {
       stage.dataset.cameraAngle = shot.angle

@@ -104,11 +104,11 @@ test('Google generation uses the temporary key only upstream and saves reusable 
   assert.equal(audio.headers.get('content-type'), 'audio/mpeg')
   assert.ok((await audio.arrayBuffer()).byteLength > 1000)
   const extraGenres = [
-    ['Korean trot', '한국 트로트', 'two-beat pulse'],
-    ['Hip-hop', '힙합', 'syncopated hi-hats'],
-    ['Reggae', '레게', 'one-drop groove'],
+    ['Korean trot', '한국 트로트', 'two-beat pulse', 'trot'],
+    ['Hip-hop', '힙합', 'syncopated hi-hats', 'hiphop'],
+    ['Reggae', '레게', 'one-drop groove', 'reggae'],
   ] as const
-  for (const [genre, label, guidance] of extraGenres) {
+  for (const [genre, label, guidance, motionGenre] of extraGenres) {
     const track = { ...request, id: randomUUID(), genre }
     const unavailable = await call(base + '/music', track)
     assert.equal(unavailable.status, 400)
@@ -119,6 +119,27 @@ test('Google generation uses the temporary key only upstream and saves reusable 
     assert.ok(musicPrompts.at(-1)?.includes(guidance))
     const library = await (await call(base)).json()
     assert.deepEqual(library.musicGenres.find((item: { id: string }) => item.id === genre), { id: genre, label, local: false })
+    const motionRequest = { songId: track.id, genre: 'auto', bpm: 80 }
+    const response = await call(`${base}/motion/recommend`, motionRequest)
+    assert.equal(response.status, 200)
+    const motion = await response.json()
+    assert.equal(motion.genre, motionGenre)
+    assert.equal(motion.bpm, track.bpm)
+    assert.equal(motion.candidates.length, 4)
+    assert.ok(motion.candidates.every((item: { fullBody: boolean }) => item.fullBody))
+    assert.equal(new Set(motion.candidates.map((item: { shot: string }) => item.shot)).size, 4)
+    if (genre === 'Reggae') {
+      const override = await (await call(`${base}/motion/recommend`, { ...motionRequest, genre: 'hiphop' })).json()
+      assert.equal(override.label, '힙합')
+      assert.equal(override.bpm, track.bpm)
+      const select = { ...motionRequest, id: randomUUID(), candidate: 2 }
+      const selected = await call(`${base}/motion/select`, select)
+      assert.equal(selected.status, 201)
+      const savedMotion = await selected.json()
+      assert.equal(savedMotion.title, motion.candidates[2].title)
+      const refreshed = await (await call(base)).json()
+      assert.deepEqual(refreshed.motions.find((item: { id: string }) => item.id === select.id), savedMotion)
+    }
   }
   assert.deepEqual(calls, [...Array<string>(4).fill('gemini-3.1-flash-image'), ...Array<string>(4).fill('lyria-3-clip-preview')])
   const rows = JSON.stringify(database.prepare('SELECT result_json FROM studio_creative_jobs').all())

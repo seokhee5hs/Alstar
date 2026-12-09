@@ -244,7 +244,7 @@ async function showStudio(practiceEnabled) {
     const avatar = applied.avatar?.asset
     const song = audioSource === 'generated' ? applied.song?.asset : undefined
     const stage = applied.stage?.asset
-    const labels = [applied.motion ? '선택한 안무' : null].filter(Boolean)
+    const labels = [applied.motion ? applied.motion.asset.title ?? '선택한 안무' : null].filter(Boolean)
     note.textContent = `공연에 연결됨 · ${labels.join(' · ')}`
     note.hidden = labels.length === 0
     const avatarStatus = document.querySelector('#draft-avatar-status')
@@ -546,7 +546,12 @@ async function showStudio(practiceEnabled) {
   document.querySelector('#reload-contests').addEventListener('click', loadContests)
   await Promise.all([loadPerformances(), loadContests()])
   if (account) {
-    void mountCreative({ request, selectAsset, setTrackOptions }).then(controls => {
+    void mountCreative({ request, selectAsset, setTrackOptions, getDraftMedia: () => ({
+      photo: applied.avatar?.blob ?? form.elements.image.files[0],
+      song: audioSource === 'generated' ? applied.song?.asset : undefined,
+      recording: audioSource === 'generated' ? undefined : form.elements.audio.files[0],
+      stage: applied.stage?.asset,
+    }) }).then(controls => {
       creativeControls = controls
     }).catch(error => {
       document.querySelector('#creative-status').textContent = error.message
@@ -801,7 +806,7 @@ async function showArena() {
       back.href = '/stage-lobby#stage-samples-title'
       back.textContent = '샘플 무대로 돌아가기'
     }
-    const preserveFullBody = payload.performances.some(performance => performance.avatar?.framing === 'full-body')
+    const preserveFullBody = payload.performances.some(performance => performance.avatar?.framing === 'full-body' || performance.motion?.fullBody)
     cards.replaceChildren(...payload.performances.map((performance, index) => {
       const article = node('article', undefined, 'creator-preview')
       const stage = node('div', undefined, 'stage-preview-space')

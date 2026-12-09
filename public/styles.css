@@ -258,9 +258,17 @@ dialog::backdrop { background: #08050bd6; }
 .creative-fields label { flex: 1 1 90px; max-width: 210px; }
 .creative-fields input, .creative-fields select { margin-top: 5px; }
 .creative-panel audio { width: min(100%, 460px); }
-.creative-motion-stage { overflow: hidden; max-width: 240px; aspect-ratio: 1.35; display: grid; place-items: center; background: #20162c; border: 1px solid var(--line); border-radius: 10px; }
-.creative-motion-stage img { width: 100%; height: 100%; object-fit: cover; object-position: center 42%; }
-.creative-motion-stage img.avatar-full-body { width: 80%; height: 80%; object-fit: contain; object-position: center; }
+.creative-motion-stage { position: relative; overflow: hidden; width: min(100%, 480px); aspect-ratio: 16 / 9; display: grid; place-items: center; background: #20162c; border-radius: 10px; }
+.creative-motion-stage img { position: absolute; inset: 12% 10%; width: 80%; height: 76%; object-fit: contain; object-position: bottom center; transform-origin: center bottom; }
+.creative-motion-stage[data-shot=wide] img { top: 19%; height: 69%; }
+.creative-motion-stage[data-shot=steady] img { top: 15%; height: 73%; }
+.creative-motion-stage[data-shot=near] img { top: 10%; height: 78%; }
+.creative-motion-stage.has-stage { background: linear-gradient(transparent 45%, #10081982), var(--stage-image) center / cover; }
+.creative-motion-stage span { padding: 12px; text-align: center; }
+.motion-candidates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.motion-choice { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 2px 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.motion-choice:has(:checked) { border-color: #ef93e9; }
+.motion-choice small { grid-column: 2; }
 
 .draft-source { display: grid; gap: 8px; padding: 11px 0; border-top: 1px solid var(--line); }
 .draft-source > div:not([hidden]) { min-width: 0; }

@@ -109,23 +109,30 @@
         </div>
       </section>
       <section class="creative-panel" id="creative-motion" aria-label="안무 추천" hidden>
-        <p class="muted">프롬프트와 BPM으로 2D 무대의 흔들림, 박자 강조, 카메라 이동을 시연합니다.</p>
+        <p class="muted">음원의 장르와 BPM에 맞는 전신 안무 4가지를 비교해 보세요. 안무는 2D 아바타 전체의 움직임으로 재생됩니다.</p>
         <form id="motion-generate" class="stack-form">
-          <label for="motion-prompt">안무 프롬프트</label>
-          <textarea id="motion-prompt" name="prompt" minlength="3" maxlength="400" placeholder="예: 후렴에 박자를 강조하는 움직임" required></textarea>
+          <label for="motion-song">추천에 사용할 음원</label><select id="motion-song" name="songId"><option value="">현재 공연 음원</option></select>
           <div class="creative-fields">
-            <label>움직임<select name="style"><option value="auto">프롬프트에 맞춰 추천</option><option value="sway">좌우 스텝</option><option value="pulse">박자 강조</option><option value="glide">무대 글라이드</option></select></label>
+            <label>안무 장르<select name="genre"><option value="auto">음원 장르에 맞춰 추천</option></select></label>
             <label>템포(BPM)<input name="bpm" type="number" min="72" max="150" value="116" required></label>
           </div>
-          <button class="button primary" type="submit">모의 안무 추천</button>
+          <p class="muted" id="motion-song-hint"></p>
+          <button class="button primary" type="submit">안무 4개 추천 받기</button>
         </form>
-        <div id="motion-library" class="stack-form" hidden>
-          <label for="saved-motion">저장된 안무</label><select id="saved-motion"></select>
-          <div class="creative-motion-stage"><img id="motion-demo-avatar" src="/assets/avatars/0-straight-noir.webp" alt="안무 미리보기 아바타"></div>
+        <p class="status-line" id="motion-status" role="status"></p>
+        <fieldset class="creative-fieldset" id="motion-recommendations" hidden>
+          <legend>전신 안무 시안</legend><div id="motion-candidates" class="motion-candidates"></div>
+        </fieldset>
+        <div id="motion-preview" class="stack-form" hidden>
+          <div class="creative-motion-stage"><img id="motion-demo-avatar" alt="안무 미리보기 아바타" hidden><span class="muted" id="motion-avatar-hint">미리 볼 아바타를 현재 공연에 적용해 주세요.</span></div>
+          <audio id="motion-audio" controls preload="metadata" hidden></audio>
           <div class="actions">
-            <button class="button outline" id="play-motion" type="button">안무 미리보기</button>
+            <button class="button outline" id="play-motion" type="button">음원과 안무 미리보기</button>
             <button class="button primary" id="use-motion" type="button">이 안무를 공연에 사용</button>
           </div>
+        </div>
+        <div id="motion-library" class="stack-form" hidden>
+          <label for="saved-motion">저장된 안무</label><select id="saved-motion"></select>
         </div>
       </section>
       <section class="creative-panel" id="creative-stage" aria-label="무대 꾸미기" hidden>

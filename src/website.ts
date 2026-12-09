@@ -14,6 +14,7 @@ const assets = new Map<string, [name: string, type: string]>([
   ['/assets/performance-player.js', ['performance-player.js', 'text/javascript; charset=utf-8']],
   ['/assets/stages.js', ['stages.js', 'text/javascript; charset=utf-8']],
   ['/assets/creative.js', ['creative.js', 'text/javascript; charset=utf-8']],
+  ['/assets/motion-recommendations.js', ['motion-recommendations.js', 'text/javascript; charset=utf-8']],
   ['/assets/studio.js', ['studio.js', 'text/javascript; charset=utf-8']],
   ['/assets/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/assets/app.js', ['app.js', 'text/javascript; charset=utf-8']],

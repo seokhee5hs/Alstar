@@ -1,9 +1,9 @@
 import { mountStages } from './stages.js'
+import { mountMotion } from './motion-recommendations.js'
 
 const base = '/api/v1/studio/creative'
 const hairLabels = { straight: '스트레이트', swept: '올림·올백', wave: '웨이브' }
 const outfitLabels = { noir: '누아르', rose: '로즈', cobalt: '코발트' }
-const motionLabels = { sway: '좌우 스텝', pulse: '박자 강조', glide: '무대 글라이드' }
 const el = id => document.getElementById(id)
 const portrait = (identity, { hair, outfit }) => `/assets/avatars/${identity}-${hair}-${outfit}.webp`
 const songAudio = id => `${base}/music/${encodeURIComponent(id)}/audio`
@@ -11,14 +11,15 @@ const songAudio = id => `${base}/music/${encodeURIComponent(id)}/audio`
 export function animatePortrait(image, motion, loop = true) {
   if (!image?.animate || !motion || matchMedia('(prefers-reduced-motion: reduce)').matches) return
   const frames = motion.keyframes.map(frame => ({
-    transform: `translate(${frame.x}%, ${frame.y}%) scale(${frame.scale})`,
+    transform: `translate(${frame.x}%, ${frame.y}%) rotate(${frame.rotate ?? 0}deg) scale(${frame.scale})`,
+    offset: frame.at,
   }))
   return image.animate(frames, {
     duration: motion.periodMs, easing: 'ease-in-out', iterations: loop ? Infinity : 2,
   })
 }
 
-export async function mountCreative({ request, selectAsset, setTrackOptions }) {
+export async function mountCreative({ request, selectAsset, setTrackOptions, getDraftMedia }) {
   const panel = el('creative-workbench')
   panel.hidden = false
   const status = el('creative-status')
@@ -38,17 +39,22 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   const musicEngine = el('music-engine')
   const avatarKeyHintDefault = avatarKeyHint.textContent
   const localMusicCopy = musicEngine.textContent
-  const selections = { avatar: '', music: '', motion: '' }
+  const selections = { avatar: '', music: '' }
   let library = await request(base)
   let batch = library.lastBatch
   let batchSaved = library.lastBatchSaved
-  let avatarPhoto
-  let motionPreview
   let currentTab
   let googleKey = ''
   let avatarRunning = false
   let stages
   const genreLabels = new Map(library.musicGenres.map(genre => [genre.id, genre.label]))
+  const motionTools = mountMotion({ post, getMedia: getDraftMedia, animatePortrait, genres: library.choreographyStyles,
+    genreLabel: genre => genreLabels.get(genre) ?? genre,
+    selectAsset(kind, motion) {
+      library.motions = [motion, ...library.motions.filter(item => item.id !== motion.id)]
+      selectAsset(kind, motion)
+    },
+  })
   const localGenres = document.createElement('optgroup')
   const googleGenres = document.createElement('optgroup')
   localGenres.label = '기본 장르'
@@ -108,8 +114,9 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
       button.setAttribute('aria-pressed', String(active))
       el(`creative-${button.dataset.creativeTab}`).hidden = !active
     }
-    if (currentTab === 'motion' && currentTab !== tab) motionPreview?.cancel()
+    if (currentTab === 'motion' && currentTab !== tab) motionTools.stopPreview()
     currentTab = tab
+    if (tab === 'motion') motionTools.activate()
   }
   for (const button of panel.querySelectorAll('[data-creative-tab]')) {
     button.addEventListener('click', () => chooseTab(button.dataset.creativeTab))
@@ -195,8 +202,6 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     const preview = el('generated-audio')
     const url = songAudio(selections.music)
     if (preview.getAttribute('src') !== url) preview.src = url
-    const song = library.songs.find(item => item.id === selections.music)
-    if (song) el('motion-generate').elements.bpm.value = song.bpm
   }
 
   function drawLibrary() {
@@ -204,14 +209,12 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     el('avatar-empty').hidden = library.avatars.length > 0
     avatarForm.hidden = library.avatars.length === 0
     el('music-library').hidden = library.songs.length === 0
-    el('motion-library').hidden = library.motions.length === 0
     options(el('saved-avatar'), library.avatars, item => item.name, selections.avatar)
     pickSavedAvatar()
     options(el('saved-music'), library.songs, song => `${song.title} · ${genreLabels.get(song.genre) ?? song.genre} · ${song.bpm} BPM`, selections.music)
     syncAudio()
     setTrackOptions(library.songs)
-    selections.motion = options(el('saved-motion'), library.motions,
-      motion => `${motionLabels[motion.style]} · ${motion.bpm} BPM`, selections.motion)
+    motionTools.refresh(library.songs, library.motions)
   }
 
   async function refresh() {
@@ -313,12 +316,8 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     try {
       const style = currentLook()
       const url = avatar.imageUrl ?? portrait(avatar.identityRef, style)
-      avatarPhoto = url
       const image = await request(url, { media: true })
       selectAsset('avatar', { ...avatar, ...style }, image)
-      const motionAvatar = el('motion-demo-avatar')
-      motionAvatar.src = avatarPhoto
-      motionAvatar.classList.toggle('avatar-full-body', avatar.framing === 'full-body')
       status.textContent = `${avatar.name} 아바타를 공연에 연결했습니다.`
     } catch (error) {
       status.textContent = error.message
@@ -376,27 +375,6 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     } catch (error) {
       status.textContent = error.message
     }
-  })
-
-  formAction(el('motion-generate'), async ({ prompt, style, bpm }, id) => {
-    const motion = await post('/motion', { id, prompt, style, bpm: Number(bpm) })
-    selections.motion = motion.id
-    await refresh()
-    status.textContent = `${motionLabels[motion.style]} · ${motion.bpm} BPM 안무를 저장했습니다.`
-  })
-
-  el('saved-motion').addEventListener('change', event => { selections.motion = event.target.value })
-  el('play-motion').addEventListener('click', () => {
-    const motion = library.motions.find(item => item.id === selections.motion)
-    motionPreview?.cancel()
-    motionPreview = animatePortrait(el('motion-demo-avatar'), motion, false)
-    if (!motionPreview) status.textContent = '기기의 동작 줄이기 설정으로 정지 이미지가 표시됩니다.'
-  })
-  el('use-motion').addEventListener('click', () => {
-    const motion = library.motions.find(item => item.id === selections.motion)
-    if (!motion) return
-    selectAsset('motion', motion)
-    status.textContent = '안무를 공연에 연결했습니다.'
   })
 
   drawBatch()

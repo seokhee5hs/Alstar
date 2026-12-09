@@ -17,6 +17,7 @@ import type { GoogleGeneration } from './google-generation.ts'
 import { createStages, generatedStageRequest, licenseRequest, sampleStageId, stageRequest } from './stages.ts'
 import { createStudio } from './studio.ts'
 import { demoViewerId, finishDemo, openDemoVoting, startDemo } from './demo.ts'
+import { choreographyRequest, saveChoreography } from './choreography.ts'
 
 const commandInput = z.strictObject({
   command: z.enum(['start', 'open-voting', 'finalize']),
@@ -229,6 +230,12 @@ export function createApi(db: DatabaseSync, clock = Date.now, previewMatchId?: s
         }
         if (method === 'POST' && path === '/api/v1/studio/creative/motion') {
           return respond(response, 201, creative.generateMotion(actor.userId, await readJson(request, motionPrompt)))
+        }
+        if (method === 'POST' && path === '/api/v1/studio/creative/motion/recommend') {
+          return respond(response, 200, creative.motionRecommendations(actor.userId, await readJson(request, choreographyRequest)))
+        }
+        if (method === 'POST' && path === '/api/v1/studio/creative/motion/select') {
+          return respond(response, 201, creative.saveRecommendedMotion(actor.userId, await readJson(request, saveChoreography)))
         }
         const songRoute = /^\/api\/v1\/studio\/creative\/music\/([a-f0-9-]{36})\/(job|audio)$/.exec(path)
         if (method === 'GET' && songRoute?.[1]) {

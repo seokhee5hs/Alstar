@@ -186,7 +186,7 @@ function summary(row: PerformanceRow) {
     musicBpm: snapshot?.song?.bpm ?? audioAnalysis.estimatedBpm ?? undefined,
     chorusAtMs: audioAnalysis.chorusAtMs ?? undefined,
     stage: snapshot?.stage,
-    motion: motion ? { style: motion.style, bpm: motion.bpm, periodMs: motion.periodMs, keyframes: motion.keyframes } : undefined,
+    motion: motion ? { title: motion.title, fullBody: motion.fullBody, style: motion.style, bpm: motion.bpm, periodMs: motion.periodMs, keyframes: motion.keyframes } : undefined,
     matchId: row.match_id, status: row.match_id ? 'MATCHED' : row.entered_at === null ? 'READY' : 'WAITING',
   }
 }

@@ -169,10 +169,18 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   const wav = await call(wavUrl, 'GET', b)
   assert.equal(wav.headers.get('content-type'), 'audio/wav')
   assert.equal(Buffer.from(await wav.arrayBuffer()).toString('ascii', 0, 4), 'RIFF')
-  const motion = await (await call(creative + '/motion', 'POST', b, JSON.stringify({
+  const legacyMotion = await (await call(creative + '/motion', 'POST', b, JSON.stringify({
     id: randomUUID(), prompt: '후렴 박자 강조', style: 'auto', bpm: song.bpm,
   }))).json()
-  assert.equal(motion.style, 'pulse')
+  assert.equal(legacyMotion.style, 'pulse')
+  const motionInput = JSON.stringify({ songId: song.id, genre: 'auto', bpm: 100 })
+  assert.equal((await call(`${creative}/motion/recommend`, 'POST', a, motionInput)).status, 404)
+  const selectedMotion = await call(`${creative}/motion/select`, 'POST', b, JSON.stringify({
+    ...JSON.parse(motionInput), id: randomUUID(), candidate: 1,
+  }))
+  assert.equal(selectedMotion.status, 201)
+  const motion = await selectedMotion.json()
+  assert.equal(motion.bpm, song.bpm)
   const prepared = toForm(bId, 'Artist Two', 392)
   prepared.delete('image')
   prepared.delete('audio')
@@ -388,6 +396,8 @@ test('creator media uploads pair two owners for real AI judging and audience vot
   assert.equal(current.performances[1].musicGenre, 'Synth pop')
   assert.equal(current.performances[1].musicBpm, 116)
   assert.equal(current.performances[1].motion.style, 'pulse')
+  assert.equal(current.performances[1].motion.fullBody, true)
+  assert.equal(current.performances[1].motion.title, motion.title)
   assert.equal(current.hostArtist, 'Artist One')
   assert.deepEqual(current.stage, openStages[0].stage)
   assert.deepEqual(current.match.entries.map((entry: { sceneVersion: string }) => entry.sceneVersion), Array(2).fill(`stage-v1-${hostStage.id}-natural`))

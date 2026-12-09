@@ -10,6 +10,8 @@ import { avatarFraming, createGoogleGeneration } from './google-generation.ts'
 import type { AvatarFraming, GoogleGeneration } from './google-generation.ts'
 import { stageSelection } from './stages.ts'
 import { tokenBalance } from './studio-tokens.ts'
+import { choreographyStyles, recommendChoreography } from './choreography.ts'
+import type { choreographyRequest, saveChoreography } from './choreography.ts'
 
 const request = z.uuid()
 const name = z.string().trim().min(1).max(48)
@@ -52,7 +54,9 @@ export const creativeSelection = z.strictObject({
 })
 
 type Style = { hair: typeof hairStyles[number]; outfit: typeof outfits[number] }
-type Motion = Omit<z.infer<typeof motionPrompt>, 'style'> & { style: typeof moveStyles[number]; provider: 'mock'; periodMs: number; keyframes: { x: number; y: number; scale: number }[] }
+type Motion = { id: string; bpm: number; prompt?: string; title?: string; fullBody?: boolean; shot?: string;
+  style: typeof moveStyles[number]; provider: 'mock' | 'preset'; periodMs: number;
+  keyframes: { x: number; y: number; scale: number; rotate?: number; at?: number }[] }
 type SynthSong = z.infer<typeof musicPrompt> & ({ provider: 'suno-mock' } | { provider: 'magenta'; melody: number[] })
 type Song = SynthSong | (z.infer<typeof musicPrompt> & { provider: 'google-lyria' })
 type Avatar = { id: string; name: string; identityRef: number; imageUrl?: string | null; framing?: AvatarFraming | null } & Style
@@ -155,6 +159,11 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
     return Buffer.from(result.png as Uint8Array)
   }
 
+  function motionRecommendations(owner: string, input: z.infer<typeof choreographyRequest>) {
+    const song = input.songId ? requireJob<Song>(input.songId, owner, 'music') : undefined
+    return recommendChoreography(input, song)
+  }
+
   return {
     library(owner: string) {
       const avatars = db.prepare(`
@@ -169,7 +178,7 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
         ? Boolean(db.prepare('SELECT 1 FROM studio_avatars WHERE account_id = ? AND job_id = ?').get(owner, lastBatch.id))
         : false
       return {
-        tokens: tokenBalance(db, owner), avatarCost: 0, avatars, musicGenres,
+        tokens: tokenBalance(db, owner), avatarCost: 0, avatars, musicGenres, choreographyStyles,
         activeAvatarJob: activeAvatarJob && jobs.get(activeAvatarJob)?.owner === owner ? activeAvatarJob : null,
         activeMusicJob: [...jobs].find(([, job]) => job.kind === 'music' && job.owner === owner && !job.error)?.[0] ?? null,
         songs: recent.filter(row => row.kind === 'music').map(row => JSON.parse(row.result_json as string) as Song),
@@ -286,6 +295,15 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
         periodMs: Math.round((movement === 'pulse' ? 2 : 4) * 60_000 / input.bpm),
         keyframes: [...trace[movement]],
       })
+    },
+
+    motionRecommendations,
+
+    saveRecommendedMotion(owner: string, input: z.infer<typeof saveChoreography>) {
+      const prior = findJob<Motion>(input.id, owner, 'motion')
+      if (prior) return prior
+      const { title, style, bpm, periodMs, fullBody, keyframes, shot } = motionRecommendations(owner, input).candidates[input.candidate]!
+      return saveJob<Motion>(owner, 'motion', { id: input.id, provider: 'preset', title, style, bpm, periodMs, fullBody, keyframes, shot })
     },
 
     songAudio(owner: string, id: string) {
