@@ -64,7 +64,9 @@ test('Google generation uses the temporary key only upstream and saves reusable 
   cookie = signup.headers.getSetCookie()[0]!.split(';')[0]!
   const avatar = { id: randomUUID(), prompt: 'a fictional singer in violet' }
   assert.equal((await call(base + '/avatars/generate', avatar, 'invalid')).status, 400)
-  assert.equal((await call(base + '/avatars/generate', avatar, key)).status, 202)
+  const started = await call(base + '/avatars/generate', avatar, key)
+  assert.equal(started.status, 202)
+  assert.deepEqual(await started.json(), { state: 'generating', id: avatar.id, completed: 0 })
   const { batch } = await finished(`${base}/avatars/jobs/${avatar.id}`)
   assert.equal(batch.provider, 'google-gemini')
   assert.equal(batch.candidates.length, 3)
@@ -85,4 +87,13 @@ test('Google generation uses the temporary key only upstream and saves reusable 
 test('Google quota errors never include provider response content', async () => {
   const google = createGoogleGeneration(async () => new Response(key, { status: 429 }))
   await assert.rejects(google.song(key, 'test', 10), { code: 'CREATIVE_GOOGLE_QUOTA' })
+})
+
+test('Google invalid-key errors are distinguished from other invalid requests', async () => {
+  const invalid = createGoogleGeneration(async () => Response.json([
+    { error: { details: [{ reason: 'API_KEY_INVALID' }] } },
+  ], { status: 400 }))
+  const rejected = createGoogleGeneration(async () => Response.json({ error: {} }, { status: 400 }))
+  await assert.rejects(invalid.avatars(key, 'test'), { code: 'CREATIVE_GOOGLE_KEY_REJECTED' })
+  await assert.rejects(rejected.avatars(key, 'test'), { code: 'CREATIVE_GOOGLE_REQUEST' })
 })

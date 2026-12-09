@@ -25,6 +25,9 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
   const batchForm = el('avatar-pick')
   const avatarForm = el('avatar-style')
   const avatarGenerate = el('avatar-generate')
+  const avatarStatus = el('avatar-generation-status')
+  const avatarSubmit = avatarGenerate.querySelector('button[type=submit]')
+  const avatarSubmitLabel = avatarSubmit.textContent
   const musicGenerate = el('music-generate')
   const keyInput = el('google-api-key')
   const keyStatus = el('google-key-status')
@@ -196,7 +199,7 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     return request(base + path, { method: 'POST', body, googleKey: key })
   }
 
-  function formAction(form, handler) {
+  function formAction(form, handler, feedback = status) {
     const submit = form.querySelector('button[type=submit]')
     let requestId
     form.addEventListener('input', () => { requestId = undefined })
@@ -204,14 +207,14 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
       event.preventDefault()
       if (submit.disabled) return
       submit.disabled = true
-      status.textContent = ''
-      requestId ??= crypto.randomUUID()
-      const claimed = requestId
+      feedback.textContent = ''
       try {
+        requestId ??= crypto.randomUUID()
+        const claimed = requestId
         await handler(Object.fromEntries(new FormData(form)), claimed)
         if (requestId === claimed) requestId = undefined
       } catch (error) {
-        status.textContent = error.message
+        feedback.textContent = error.message
       } finally {
         submit.disabled = false
         updateBalance()
@@ -219,35 +222,45 @@ export async function mountCreative({ request, selectAsset, setTrackOptions }) {
     })
   }
 
-  async function waitForGeneration(result, path) {
+  async function waitForGeneration(result, path, onProgress) {
     const deadline = Date.now() + 435_000
     while (result.state === 'generating' && Date.now() < deadline) {
+      onProgress?.(result)
       await new Promise(resolve => setTimeout(resolve, 2500))
-      result = await request(base + path(result.id))
+      result = await request(base + path(result.id), { signal: AbortSignal.timeout(15_000) })
     }
     if (result.state !== 'complete') throw new Error('생성 작업을 마치지 못했습니다. 다시 시도해 주세요.')
     return result
   }
 
-  async function applyGeneratedAvatars(result) {
-    if (result.state === 'generating') status.textContent = 'AI가 아바타 시안 3장을 생성하고 있습니다. 몇 분 걸릴 수 있습니다.'
-    result = await waitForGeneration(result, id => `/avatars/jobs/${id}`)
-    batch = result.batch
-    batchSaved = false
-    updateTokens(result.tokens)
-    drawBatch()
-    status.textContent = '시안 3개를 준비했습니다. 사용할 아바타를 선택해 저장하세요.'
+  async function applyGeneratedAvatars(getResult) {
+    avatarSubmit.textContent = '시안 생성 중…'
+    avatarStatus.textContent = '아바타 생성 요청을 보내고 있습니다…'
+    try {
+      const result = await waitForGeneration(await getResult(), id => `/avatars/jobs/${id}`, ({ completed }) => {
+        const message = Number.isInteger(completed)
+          ? `Gemini가 생성 중입니다. 시안 ${completed}/3장 완료.`
+          : 'AI가 아바타 시안 3장을 생성하고 있습니다. 몇 분 걸릴 수 있습니다.'
+        if (avatarStatus.textContent !== message) avatarStatus.textContent = message
+      })
+      batch = result.batch
+      batchSaved = false
+      updateTokens(result.tokens)
+      drawBatch()
+      avatarStatus.textContent = '시안 3개를 준비했습니다. 아래에서 사용할 아바타를 선택해 저장하세요.'
+    } finally {
+      avatarSubmit.textContent = avatarSubmitLabel
+    }
   }
 
-  formAction(avatarGenerate, async ({ prompt }, id) => {
-    await applyGeneratedAvatars(await post('/avatars/generate', { id, prompt }, googleKey))
-  })
+  formAction(avatarGenerate, ({ prompt }, id) => applyGeneratedAvatars(() => request(base + '/avatars/generate', {
+    method: 'POST', body: { id, prompt }, googleKey, signal: AbortSignal.timeout(15_000),
+  })), avatarStatus)
   if (library.activeAvatarJob) {
-    const submit = avatarGenerate.querySelector('button[type=submit]')
-    submit.disabled = true
-    void applyGeneratedAvatars({ state: 'generating', id: library.activeAvatarJob })
-      .catch(error => { status.textContent = error.message })
-      .finally(() => { submit.disabled = false })
+    avatarSubmit.disabled = true
+    void applyGeneratedAvatars(() => ({ state: 'generating', id: library.activeAvatarJob }))
+      .catch(error => { avatarStatus.textContent = error.message })
+      .finally(() => { avatarSubmit.disabled = false })
   }
 
   formAction(batchForm, async ({ name, candidate }) => {

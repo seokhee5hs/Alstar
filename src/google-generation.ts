@@ -16,15 +16,18 @@ const interaction = z.object({
   steps: z.array(z.object({ type: z.string(), content: z.array(z.unknown()).optional() })),
 })
 const media = z.object({ type: z.string(), mime_type: z.string(), data: z.base64() })
+const providerErrors = z.array(z.object({ error: z.object({
+  details: z.array(z.object({ reason: z.string().optional() })).optional(),
+}) }))
 
 export const googleApiKey = z.string().regex(/^[A-Za-z0-9._-]{16,200}$/)
 
 export type GoogleGeneration = {
-  avatars: (key: string, prompt: string) => Promise<Buffer[]>
+  avatars: (key: string, prompt: string, onProgress?: (completed: number) => void) => Promise<Buffer[]>
   song: (key: string, prompt: string, seconds: number) => Promise<Buffer>
 }
 
-async function parseResponse(response: Response) {
+async function parseResponse(response: Response, limit: number): Promise<unknown> {
   const reader = response.body?.getReader()
   if (!reader) throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
   const chunks: Buffer[] = []
@@ -34,13 +37,13 @@ async function parseResponse(response: Response) {
       const { done, value } = await reader.read()
       if (done) break
       length += value.byteLength
-      if (length > responseLimit) {
+      if (length > limit) {
         await reader.cancel()
         throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
       }
       chunks.push(Buffer.from(value))
     }
-    return interaction.parse(JSON.parse(Buffer.concat(chunks, length).toString('utf8')))
+    return JSON.parse(Buffer.concat(chunks, length).toString('utf8'))
   } finally {
     reader.releaseLock()
   }
@@ -77,13 +80,21 @@ export function createGoogleGeneration(request = fetch): GoogleGeneration {
           ...(kind === 'image' ? { response_format: { type: 'image', aspect_ratio: '3:4' } } : {}) }),
       })
       if (!response.ok) {
-        await response.body?.cancel()
+        if (response.status === 400) {
+          const payload = await parseResponse(response, 16_384).catch(() => null)
+          const errors = providerErrors.safeParse(Array.isArray(payload) ? payload : [payload])
+          if (errors.success && errors.data.some(item => item.error.details?.some(detail => detail.reason === 'API_KEY_INVALID'))) {
+            throw new DomainError(400, 'CREATIVE_GOOGLE_KEY_REJECTED')
+          }
+        } else await response.body?.cancel()
         if ([401, 403].includes(response.status)) throw new DomainError(403, 'CREATIVE_GOOGLE_ACCESS')
         if (response.status === 429) throw new DomainError(429, 'CREATIVE_GOOGLE_QUOTA')
         if (response.status === 400 || response.status === 404) throw new DomainError(422, 'CREATIVE_GOOGLE_REQUEST')
         throw new DomainError(502, 'CREATIVE_GOOGLE_UNAVAILABLE')
       }
-      const result = await parseResponse(response).catch(() => { throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT') })
+      const parsed = interaction.safeParse(await parseResponse(response, responseLimit).catch(() => null))
+      if (!parsed.success) throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
+      const result = parsed.data
       const outputs = result.steps.filter(step => step.type === 'model_output').flatMap(step => step.content ?? [])
       for (const output of outputs) {
         const parsed = media.safeParse(output)
@@ -96,13 +107,14 @@ export function createGoogleGeneration(request = fetch): GoogleGeneration {
     }
   }
   return {
-    async avatars(key, prompt) {
+    async avatars(key, prompt, onProgress) {
       const images = []
       for (const variation of ['natural side lighting', 'warm studio lighting', 'cool studio lighting']) {
         const result = await generate(key, imageModel, `Create one photorealistic, chest-up portrait of a fictional adult music artist. Single centered face, plain backdrop, ${variation}, no lettering. Art direction: ${prompt}`, 'image')
         const format = { 'image/png': 'png_pipe', 'image/jpeg': 'jpeg_pipe', 'image/webp': 'webp_pipe' }[result.mime_type]
         if (!format) throw new DomainError(502, 'CREATIVE_GOOGLE_OUTPUT')
         images.push(await normalize(Buffer.from(result.data, 'base64'), format))
+        onProgress?.(images.length)
       }
       return images
     },

@@ -42,7 +42,7 @@ type Song = SynthSong | (z.infer<typeof musicPrompt> & { provider: 'google-lyria
 type Avatar = { id: string; name: string; identityRef: number; imageUrl?: string | null } & Style
 type Candidate = { identityRef: number; style: Style; imageUrl?: string }
 type AvatarBatch = { id: string; prompt: string; provider: 'mock' | 'bk-sdm' | 'google-gemini'; candidates: Candidate[] }
-type BackgroundJob = { owner: string; kind: 'avatar' | 'music'; error?: string }
+type BackgroundJob = { owner: string; kind: 'avatar' | 'music'; error?: string; completed?: number }
 
 const seed = (value: string) => createHash('sha256').update(value).digest().readUInt32LE(0)
 const generatedPortrait = (id: string, candidate: number) => `/api/v1/studio/creative/avatars/jobs/${id}/${candidate}/image`
@@ -80,10 +80,10 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
     if (count >= 150) throw new DomainError(409, 'CREATIVE_LIMIT')
   }
 
-  function startJob(id: string, owner: string, kind: BackgroundJob['kind'], work: () => Promise<void>, done: () => void) {
+  function startJob(id: string, owner: string, kind: BackgroundJob['kind'], work: (job: BackgroundJob) => Promise<void>, done: () => void) {
     const job: BackgroundJob = { owner, kind }
     jobs.set(id, job)
-    void work().then(() => jobs.delete(id)).catch(error => {
+    void work(job).then(() => jobs.delete(id)).catch(error => {
       job.error = error instanceof DomainError ? error.code : 'CREATIVE_GENERATION_FAILED'
       setTimeout(() => { if (jobs.get(id) === job) jobs.delete(id) }, 60_000).unref()
     }).finally(done)
@@ -92,7 +92,7 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
   function pendingJob(owner: string, id: string, kind: BackgroundJob['kind']) {
     const job = jobs.get(id)
     if (job?.owner !== owner || job.kind !== kind) throw new DomainError(404, 'CREATIVE_ASSET_NOT_FOUND')
-    return job.error ? { state: 'failed' as const, id, code: job.error } : { state: 'generating' as const, id }
+    return job.error ? { state: 'failed' as const, id, code: job.error } : { state: 'generating' as const, id, completed: job.completed }
   }
 
   function saveJob<T extends { id: string }>(owner: string, kind: string, result: T) {
@@ -183,8 +183,10 @@ export function createCreative(db: DatabaseSync, clock: () => number, generation
       }
       activeAvatarJob = input.id
       const description = `${input.prompt}, ${preferred.hair} hair, ${preferred.outfit === 'noir' ? 'black' : preferred.outfit} stage jacket`
-      startJob(input.id, owner, 'avatar', async () => {
-        const images = await (key ? google.avatars(key, input.prompt) : generation.avatars(description, seed(input.id)))
+      startJob(input.id, owner, 'avatar', async job => {
+        job.completed = key ? 0 : undefined
+        const images = await (key ? google.avatars(key, input.prompt, completed => { job.completed = completed })
+          : generation.avatars(description, seed(input.id)))
         if (images.length !== batch.candidates.length) throw new Error('Incomplete portrait batch')
         writeTransaction(db, () => {
           saveJob(owner, 'avatar', batch)

@@ -24,6 +24,7 @@ const errorText = {
   CREATIVE_MODEL_MISSING: '이 서버에 무료 생성 모델이 아직 설치되지 않았습니다.',
   CREATIVE_GENERATED_STYLE_FIXED: 'AI가 생성한 이미지는 저장한 헤어와 의상으로 재사용합니다.',
   CREATIVE_GOOGLE_KEY_FORMAT: 'Google AI Studio에서 발급받은 API 키를 확인해 주세요.',
+  CREATIVE_GOOGLE_KEY_REJECTED: 'Google이 API 키를 거부했습니다. Google AI Studio에서 유효한 키를 확인해 스튜디오에 다시 적용해 주세요.',
   CREATIVE_GOOGLE_ACCESS: 'Google에서 요청을 거부했습니다. API 키와 모델 사용 권한, 결제 설정을 확인해 주세요.',
   CREATIVE_GOOGLE_QUOTA: 'Google 사용 한도에 도달했습니다. 프로젝트 할당량을 확인하거나 잠시 뒤 시도해 주세요.',
   CREATIVE_GOOGLE_REQUEST: 'Google이 요청을 처리하지 못했습니다. API 키, 모델 사용 권한과 프롬프트를 확인해 주세요.',
@@ -75,7 +76,7 @@ function link(label, href, className = 'button outline') {
   return element
 }
 
-async function request(path, { method = 'GET', body, media = false, googleKey } = {}) {
+async function request(path, { method = 'GET', body, media = false, googleKey, signal } = {}) {
   const headers = {}
   if (method === 'POST' || method === 'DELETE') headers['x-alter-stage-account'] = '1'
   if (googleKey) headers['x-alter-stage-google-key'] = googleKey
@@ -83,7 +84,13 @@ async function request(path, { method = 'GET', body, media = false, googleKey } 
     headers['content-type'] = 'application/json'
     body = JSON.stringify(body)
   }
-  const response = await fetch(path, { method, headers, body, redirect: googleKey ? 'error' : 'follow' })
+  let response
+  try {
+    response = await fetch(path, { method, headers, body, signal, redirect: googleKey ? 'error' : 'follow' })
+  } catch (error) {
+    if (signal?.aborted) throw new Error('서버 응답이 지연되고 있습니다. 다시 시도해 주세요.')
+    throw error
+  }
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
     throw new Error(errorText[data.code] ?? '요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요.')
